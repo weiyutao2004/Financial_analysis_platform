@@ -1,0 +1,159 @@
+.spot-plot {
+  width: 100%;
+  height: 364px;
+}
+.spot-up,
+button.text.spot-up {
+  color: #008774;
+}
+.spot-down,
+button.text.spot-down {
+  color: #cf553b;
+}
+.spot-range {
+  margin-top: 18px;
+}
+.spot-range .tools {
+  gap: 12px;
+}
+.spot-legend,
+.spot-files,
+.spot-file,
+.spot-breakdown,
+.spot-origin,
+.spot-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px 18px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: #536a7f;
+}
+.spot-legend {
+  margin: 16px 0 4px;
+}
+.spot-legend b {
+  color: #23425b;
+}
+.spot-legend small {
+  margin-left: auto;
+}
+.spot-files,
+.spot-origin {
+  margin-top: 14px;
+}
+.spot-origin {
+  font-size: 12px;
+}
+.spot-file {
+  gap: 6px;
+  max-width: 100%;
+}
+.spot-file > button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.spot-file a,
+.spot-file label {
+  font-size: 12px;
+}
+.spot-selection {
+  margin-top: 14px;
+  background: #f4f8fb;
+  padding: 16px;
+  border-radius: 10px;
+  font-size: 13px;
+  color: #334b63;
+}
+.spot-selection .toolbar button {
+  padding: 5px 7px;
+}
+.spot-selection .toolbar select {
+  max-width: 220px;
+}
+.spot-paths,
+.spot-extra {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 15px;
+  margin-top: 16px;
+  font-size: 14px;
+}
+.spot-paths b {
+  display: block;
+  font-size: 19px;
+  margin-bottom: 3px;
+  overflow-wrap: anywhere;
+}
+.spot-paths small,
+.spot-extra small {
+  display: block;
+  margin-bottom: 5px;
+  color: #5d7084;
+  font-size: 12px;
+}
+.spot-paths span {
+  font-size: 12px;
+  color: #617487;
+}
+.spot-breakdown {
+  font-size: 12px;
+  padding-top: 12px;
+  margin-top: 14px;
+  border-top: 1px solid #dce6ed;
+}
+.spot-extra {
+  border-top: 1px solid #e0e7ef;
+  padding-top: 16px;
+}
+.spot-extra button.text {
+  white-space: normal;
+  text-align: left;
+}
+@media (max-width: 1130px) {
+  .spot-paths,
+  .spot-extra {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 760px) {
+  .spot-plot {
+    height: 315px;
+  }
+  .spot-legend {
+    gap: 6px 12px;
+  }
+  .spot-legend small {
+    margin-left: 0;
+  }
+  .spot-selection {
+    padding: 12px;
+  }
+  .spot-paths b {
+    font-size: 16px;
+  }
+  .spot-selection .toolbar .tools {
+    gap: 5px;
+  }
+  .spot-selection .toolbar select {
+    max-width: 43vw;
+    padding: 5px;
+  }
+  .spot-breakdown {
+    gap: 6px 12px;
+  }
+}
+@media (max-width: 420px) {
+  .spot-paths,
+  .spot-extra {
+    gap: 12px 6px;
+  }
+  .spot-selection .toolbar label {
+    font-size: 0;
+    gap: 0;
+  }
+  .spot-selection .toolbar select {
+    max-width: 49vw;
+  }
+}

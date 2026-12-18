@@ -256,20 +256,21 @@ def parse_archive(futures, spot, today):
     return contracts, fx
 
 
-def fetch_source(key):
+def fetch_source(key, sources=SOURCES, limit=None):
+    limit = limit or (30_000_000 if key == "cny" else 6_000_000)
     headers = {"User-Agent": "Mozilla/5.0"}
     if key in CNY:
         headers["Referer"] = f"https://fundf10.eastmoney.com/jjjz_{key}.html"
     try:
         with httpx.stream(
-            "GET", SOURCES[key][1], headers=headers, timeout=12
+            "GET", sources[key][1], headers=headers, timeout=12
         ) as response:
             response.raise_for_status()
             buf = bytearray()
             for block in response.iter_bytes():
                 buf.extend(block)
-                if len(buf) > (30_000_000 if key == "cny" else 6_000_000):
-                    raise ValueError("数据超过 6 MB")
+                if len(buf) > limit:
+                    raise ValueError(f"数据超过 {limit / 1e6:g} MB")
             raw = bytes(buf)
             digest = hashlib.sha256(raw).hexdigest()
             if key in ARCHIVE_HASH and digest != ARCHIVE_HASH[key]:

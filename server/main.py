@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
-from . import backtest, store
+from . import backtest, spot, store
 from .analytics import Bond, Book, Carry, analyze, carry, model_bonds, price
 from .sync import sync
 
@@ -153,6 +153,20 @@ def research_import(files: backtest.Files):
         return backtest.imports(files, datetime.now(UTC).date())
     except (ValueError, csv.Error, OverflowError) as exc:
         raise HTTPException(422, "导入失败 · " + str(exc)[:120]) from exc
+
+
+@app.post("/api/spot")
+def spot_backtest(params: spot.Settings, snapshot: int):
+    data = store.market(snapshot)
+    if not data:
+        raise HTTPException(404, "快照不存在")
+    try:
+        cutoff = min(
+            datetime.now(UTC).date(), datetime.fromisoformat(data["asof"]).date()
+        )
+        return spot.simulate(params, data, cutoff)
+    except (ValueError, csv.Error, OverflowError) as exc:
+        raise HTTPException(422, str(exc)[:120]) from exc
 
 
 @app.post("/api/backtest")

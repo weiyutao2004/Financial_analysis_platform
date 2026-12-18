@@ -277,6 +277,16 @@ export function Funds(props: DeskProps) {
                   value={period}
                   onChange={setPeriod}
                 />
+                {["CNY", "USD"].includes(f.currency) && (
+                  <button
+                    onClick={() => {
+                      choose(code);
+                      go("即期换汇");
+                    }}
+                  >
+                    即期换汇 <ArrowRight size={14} />
+                  </button>
+                )}
                 {f.currency === "USD" && (
                   <button
                     className="primary"
@@ -285,7 +295,7 @@ export function Funds(props: DeskProps) {
                       go("期货回测");
                     }}
                   >
-                    用于回测 <ArrowRight size={14} />
+                    期货回测 <ArrowRight size={14} />
                   </button>
                 )}
               </>

@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import {
   Activity,
   Coins,
+  Banknote,
   ChartCandlestick,
   History,
   ArrowLeftRight,
@@ -21,6 +22,7 @@ import {
 import { api, time, type Market, type Book, type Instrument } from "./common";
 import { Overview, Curves, Sources } from "./Markets";
 import { Library, Pricing, Portfolio, instrument } from "./Bonds";
+import { Spot } from "./Spot";
 import { Carry } from "./Carry";
 import { Candles } from "./Candles";
 import { Funds, empty } from "./Research";
@@ -36,6 +38,7 @@ const nav = [
   ["单券定价", Calculator],
   ["组合风险", BriefcaseBusiness],
   ["外汇套息", ArrowLeftRight],
+  ["即期换汇", Banknote],
   ["期货回测", History],
   ["数据源", Database],
 ] as const;
@@ -136,7 +139,7 @@ function App() {
         <nav>
           {nav.map(([title, Icon], i) => (
             <React.Fragment key={title}>
-              {[0, 5, 9].includes(i) && (
+              {([0, 5].includes(i) || title === "数据源") && (
                 <small>
                   {i === 0 ? "市场研究" : i === 5 ? "分析工具" : "系统"}
                 </small>
@@ -147,7 +150,7 @@ function App() {
               >
                 <Icon size={18} strokeWidth={1.8} />
                 {title}
-                {i === 9 &&
+                {title === "数据源" &&
                   market &&
                   Object.values(market.reports).some(
                     (r) => r.state !== "已校验",
@@ -160,7 +163,7 @@ function App() {
           <Activity size={17} />
           <div>
             {market ? "服务已连接" : "等待数据"}
-            <small>研究终端 · v0.2</small>
+            <small>研究终端 · v0.3</small>
           </div>
         </div>
       </aside>
@@ -236,9 +239,17 @@ function App() {
                 <>
                   <div className="toolbar">
                     <span className="muted">美元短债 · 远期情景</span>
-                    <button className="primary" onClick={() => go("期货回测")}>
-                      货币基金与期货回测
-                    </button>
+                    <div className="tools">
+                      <button onClick={() => go("即期换汇")}>
+                        即期换汇回测
+                      </button>
+                      <button
+                        className="primary"
+                        onClick={() => go("期货回测")}
+                      >
+                        货币基金与期货回测
+                      </button>
+                    </div>
                   </div>
                   <Carry m={market} />
                 </>
@@ -247,6 +258,7 @@ function App() {
                 <Candles m={market} initial={contract} />
               )}
               {active === "货币基金" && <Funds m={market} {...desk} />}
+              {active === "即期换汇" && <Spot m={market} {...desk} />}
               {active === "期货回测" && (
                 <Backtest m={market} {...desk} showContract={showChart} />
               )}
