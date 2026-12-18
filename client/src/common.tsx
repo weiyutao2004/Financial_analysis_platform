@@ -1,0 +1,409 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import * as charts from "echarts/core";
+import { LineChart, BarChart } from "echarts/charts";
+import { GridComponent, TooltipComponent } from "echarts/components";
+import { CanvasRenderer } from "echarts/renderers";
+import { Download } from "lucide-react";
+
+charts.use([
+  LineChart,
+  BarChart,
+  GridComponent,
+  TooltipComponent,
+  CanvasRenderer,
+]);
+export type MarketKey = "cn" | "cdb" | "us";
+export type Instrument = {
+  code: string;
+  source?: "model" | "manual" | "file";
+  market: MarketKey;
+  coupon: number;
+  settle: string;
+  maturity: string;
+  frequency: number;
+  face: number;
+  ytm?: number;
+  clean?: number;
+};
+export type Quote = Instrument & {
+  clean: number;
+  ytm: number;
+  dirty: number;
+  accrued: number;
+  duration: number;
+  convexity: number;
+  years: number;
+  dv01: number;
+  shockPnl: number;
+  cashflows: Record<string, number>;
+};
+export type Book = { version: number; bonds: Instrument[] };
+export type Risk = {
+  rows: Quote[];
+  totals: Record<
+    string,
+    {
+      marketValue: number;
+      dv01: number;
+      pnl: number;
+      duration: number;
+      cashflows: Record<string, number>;
+    }
+  >;
+};
+export type Feed = {
+  name: string;
+  url: string;
+  count: number;
+  age: number;
+  last: string;
+  state: string;
+  error?: string;
+  sha256?: string;
+};
+export type Market = {
+  asof: string;
+  id: number;
+  tenors: number[];
+  models: Quote[];
+  series: Record<string, Record<string, number[]>>;
+  reports: Record<string, Feed>;
+  history: Record<string, number[]>;
+  versions: { id: number; asof: string }[];
+  checks: {
+    name: string;
+    n: number;
+    max: number;
+    mean: number;
+    ok: boolean;
+    limit: number;
+  }[];
+};
+export const names = {
+  cn: "中国国债",
+  cdb: "国开债",
+  us: "美国国债",
+  zero: "国债即期",
+};
+export const colors = ["#069780", "#4e7ee5", "#d79628", "#9567db"];
+export const fmt = (v: number | undefined, d = 2) =>
+  v == null || !Number.isFinite(v)
+    ? "—"
+    : v.toLocaleString("zh-CN", {
+        minimumFractionDigits: d,
+        maximumFractionDigits: d,
+      });
+export const signed = (v: number, d = 2) => (v > 0 ? "+" : "") + fmt(v, d);
+export const tone = (v: number) =>
+  v > 1e-8 ? "up" : v < -1e-8 ? "down" : "muted";
+export const days = (m: Market, key: string) =>
+  Object.keys(m.series[key]).sort();
+export const time = (s: string) =>
+  new Date(s)
+    .toLocaleString("sv-SE", { timeZone: "Asia/Shanghai" })
+    .slice(0, 16);
+export async function api<T>(
+  path: string,
+  data?: unknown,
+  method = "POST",
+): Promise<T> {
+  const file = data instanceof File;
+  const r = await fetch(
+    "/api/" + path,
+    data === undefined
+      ? {}
+      : {
+          method,
+          headers: {
+            "X-Bond-Desk": "1",
+            "Content-Type": file
+              ? "application/octet-stream"
+              : "application/json",
+          },
+          body: file ? data : JSON.stringify(data),
+        },
+  );
+  const body = await r.json();
+  if (!r.ok)
+    throw Error(
+      typeof body.detail === "string"
+        ? body.detail
+        : "参数超出范围，请检查数据",
+    );
+  return body;
+}
+export function useAnalysis<T>(
+  path: string,
+  body: unknown,
+): { value?: T; error?: string } {
+  const [result, setResult] = useState<{
+    key: string;
+    value?: T;
+    error?: string;
+  }>();
+  const key = JSON.stringify(body);
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(
+      () =>
+        api<T>(path, JSON.parse(key))
+          .then((value) => {
+            if (active) setResult({ key: path + key, value });
+          })
+          .catch((e) => {
+            if (active) setResult({ key: path + key, error: e.message });
+          }),
+      160,
+    );
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [path, key]);
+  return result?.key === path + key ? result : {};
+}
+export function download(
+  name: string,
+  rows: (string | number | undefined)[][],
+) {
+  const quote = (val: unknown) =>
+    '"' + String(val ?? "").replaceAll('"', '""') + '"';
+  const blob = new Blob(
+    ["\ufeff" + rows.map((row) => row.map(quote).join(",")).join("\r\n")],
+    { type: "text/csv;charset=utf-8" },
+  );
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name + ".csv";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 500);
+}
+export function Export({ onClick }: { onClick: () => void }) {
+  return (
+    <button onClick={onClick} title="下载 CSV">
+      <Download size={15} />
+      导出
+    </button>
+  );
+}
+export function Tabs<T extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: readonly T[];
+  value: T;
+  onChange: (key: T) => void;
+}) {
+  return (
+    <div className="tabs">
+      {options.map((x) => (
+        <button
+          key={x}
+          className={value === x ? "selected" : ""}
+          onClick={() => onChange(x)}
+        >
+          {x}
+        </button>
+      ))}
+    </div>
+  );
+}
+export function Panel({
+  title,
+  actions,
+  children,
+  cls = "",
+}: {
+  title: ReactNode;
+  actions?: ReactNode;
+  children: ReactNode;
+  cls?: string;
+}) {
+  return (
+    <section className={"panel " + cls}>
+      <div className="panel-top">
+        <h2>{title}</h2>
+        <div className="tools">{actions}</div>
+      </div>
+      {children}
+    </section>
+  );
+}
+export function Field({
+  title,
+  value,
+  onChange,
+  step = "any",
+  min,
+  max,
+}: {
+  title: string;
+  value: number;
+  onChange: (v: number) => void;
+  step?: string;
+  min?: number;
+  max?: number;
+}) {
+  return (
+    <label>
+      {title}
+      <input
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        value={Number.isFinite(value) ? value : ""}
+        onChange={(e) => onChange(e.currentTarget.valueAsNumber)}
+      />
+    </label>
+  );
+}
+export function Metrics({ items }: { items: [string, ReactNode][] }) {
+  return (
+    <div className="metrics">
+      {items.map(([k, v]) => (
+        <div key={k}>
+          <small>{k}</small>
+          <strong>{v}</strong>
+        </div>
+      ))}
+    </div>
+  );
+}
+export type Trace = {
+  name: string;
+  data: (number | null)[];
+  color?: string;
+  dashed?: boolean;
+  bar?: boolean;
+};
+export function Chart({
+  labels,
+  lines,
+  height = 264,
+  tiny = false,
+  unit = "",
+  curve = false,
+  decimals = 2,
+}: {
+  labels: string[];
+  lines: Trace[];
+  height?: number;
+  tiny?: boolean;
+  unit?: string;
+  curve?: boolean;
+  decimals?: number;
+}) {
+  const el = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = el.current!;
+    const chart = charts.init(node);
+    const resize = new ResizeObserver(() => chart.resize());
+    resize.observe(node);
+    const option = {
+      animation: false,
+      grid: tiny
+        ? { left: 2, right: 2, top: 4, bottom: 3 }
+        : { left: 10, right: 18, bottom: 6, top: 13, containLabel: true },
+      tooltip: tiny
+        ? { show: false }
+        : {
+            trigger: "axis",
+            confine: true,
+            renderMode: "richText",
+            backgroundColor: "#152b40",
+            borderWidth: 0,
+            textStyle: { color: "#fff", fontSize: 12 },
+            valueFormatter: (v: number) => fmt(v, decimals) + unit,
+          },
+      xAxis: {
+        type: "category",
+        show: !tiny,
+        data: labels,
+        boundaryGap: lines.some((l) => l.bar),
+        axisTick: { show: false },
+        axisLine: { show: false },
+        axisLabel: {
+          hideOverlap: true,
+          color: "#718095",
+          margin: 13,
+          fontSize: 12,
+          formatter: (s: string) =>
+            s.length === 10 ? s.slice(2).replaceAll("-", "/") : s,
+        },
+      },
+      yAxis: {
+        type: "value",
+        show: !tiny,
+        scale: true,
+        splitNumber: 4,
+        axisLabel: {
+          color: "#718095",
+          fontSize: 11,
+          margin: 10,
+          formatter: (v: number) => fmt(v, unit === "%" ? 2 : 1),
+        },
+        splitLine: { lineStyle: { color: "#e3e9ef", type: "dashed" } },
+      },
+      series: lines.map((line, i) => {
+        const color = line.color || colors[i];
+        return {
+          name: line.name,
+          type: line.bar ? "bar" : "line",
+          data: line.data,
+          barMaxWidth: 30,
+          smooth: tiny ? 0.3 : curve ? 0.22 : false,
+          showSymbol: curve,
+          symbol: "circle",
+          symbolSize: 7,
+          itemStyle: {
+            color,
+            borderColor: curve ? "white" : undefined,
+            borderWidth: curve ? 1.5 : 0,
+            borderRadius: [3, 3, 0, 0],
+          },
+          lineStyle: {
+            width: tiny ? 1.8 : 2.5,
+            type: line.dashed ? "dashed" : "solid",
+          },
+          areaStyle:
+            i === 0 && !line.bar
+              ? {
+                  color: new charts.graphic.LinearGradient(0, 0, 0, 1, [
+                    { offset: 0, color: color + (tiny ? "42" : "23") },
+                    { offset: 1, color: color + "00" },
+                  ]),
+                }
+              : undefined,
+        };
+      }),
+    };
+    chart.setOption(option);
+    return () => {
+      resize.disconnect();
+      chart.dispose();
+    };
+  }, [JSON.stringify([labels, lines, tiny, unit, decimals, curve])]);
+  return (
+    <div style={{ minWidth: 0 }}>
+      {!tiny && (
+        <div className="legend">
+          {lines.map((l, i) => (
+            <span key={l.name}>
+              <i style={{ background: l.color || colors[i] }} />
+              {l.name}
+            </span>
+          ))}
+          <small>{unit}</small>
+        </div>
+      )}
+      <div
+        role="img"
+        aria-label={lines.map((l) => l.name).join("、")}
+        style={{ height }}
+        ref={el}
+      />
+    </div>
+  );
+}

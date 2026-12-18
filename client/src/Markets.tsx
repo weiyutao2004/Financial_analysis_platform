@@ -1,0 +1,518 @@
+import { useState } from "react";
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  ExternalLink,
+  ShieldCheck,
+  ChevronRight,
+} from "lucide-react";
+import {
+  Chart,
+  Panel,
+  Metrics,
+  Tabs,
+  Export,
+  colors,
+  days,
+  download,
+  fmt,
+  names,
+  signed,
+  tone,
+  time,
+  type Market,
+} from "./common";
+
+const periods = ["1个月", "3个月", "1年", "3年"] as const;
+const spreads = ["国债 10Y−1Y", "国开−国债 10Y", "美债−中债 10Y"] as const;
+type Props = { m: Market; go: (key: string) => void };
+
+export function Overview({ m, go }: Props) {
+  const [view, setView] = useState("中债对比");
+  const [interval, setInterval] = useState("1期");
+  const [term, setTerm] = useState<string>("1年");
+  const [spread, setSpread] = useState<string>(spreads[0]);
+  const key = view === "美国国债" ? "us" : "cn";
+  const dates = days(m, key);
+  const latest = dates.at(-1)!;
+  const prev = dates.at(
+    -1 - ({ "1期": 1, "5期": 5, "21期": 21 }[interval] || 1),
+  );
+  const curve = m.series[key][latest];
+  const ref = m.series[key][prev!];
+  const lines =
+    view === "中债对比"
+      ? [
+          { name: "中国国债", data: curve },
+          { name: "国开债", data: m.series.cdb[latest] },
+        ]
+      : [
+          { name: names[key], data: curve },
+          { name: interval + "前", data: ref, dashed: true, color: "#8495ad" },
+        ];
+  const compareKey =
+    spread === spreads[0] ? "cn" : spread === spreads[1] ? "cdb" : "us";
+  const common = days(m, "cn").filter((d) => m.series[compareKey][d]);
+  const endDate = common.at(-1);
+  const cutoff = new Date(endDate || 0);
+  cutoff.setUTCMonth(
+    cutoff.getUTCMonth() -
+      ({ "1个月": 1, "3个月": 3, "1年": 12, "3年": 36 }[term] || 12),
+  );
+  const matched = common.filter((d) => Date.parse(d) > cutoff.getTime());
+  const history = matched.map(
+    (d) =>
+      (m.series[compareKey][d][5] -
+        m.series.cn[d][compareKey === "cn" ? 0 : 5]) *
+      100,
+  );
+  const last = history.at(-1);
+  const rank =
+    last == null
+      ? 0
+      : (100 * history.filter((x) => x <= last).length) / history.length;
+  const cards: [string, string, number][] = [
+    ["国债 10Y", "cn", 5],
+    ["国开债 10Y", "cdb", 5],
+    ["美债 10Y", "us", 5],
+    ["USD / CNH", "fx", 0],
+  ];
+  return (
+    <>
+      <div className="cards">
+        {cards.map(([title, k, i]) => {
+          const data = days(m, k).slice(-28);
+          const values = data.map((d) => m.series[k][d][i]);
+          const fx = k === "fx";
+          const months = Object.keys(m.history).filter((d) => d < data.at(-1)!);
+          const points = fx
+            ? months.map((d) => m.history[d][0]).concat(values.slice(-1))
+            : values;
+          const diff = fx
+            ? (points.at(-1)! / points.at(-2)! - 1) * 100
+            : (values.at(-1)! - values.at(-2)!) * 100;
+          const c = tone(diff);
+          return (
+            <button
+              className="card"
+              key={k}
+              onClick={() => go(fx ? "外汇套息" : "收益率曲线")}
+            >
+              <div className="card-top">
+                {title}
+                <span>{data.at(-1)?.slice(5) ?? "缺失"}</span>
+              </div>
+              <strong>
+                {fmt(values.at(-1), 4)}
+                {!fx && <em>%</em>}
+              </strong>
+              <div className={c + " delta"}>
+                {Number.isFinite(diff) &&
+                  (diff < 0 ? (
+                    <ArrowDownRight size={15} />
+                  ) : (
+                    <ArrowUpRight size={15} />
+                  ))}
+                {signed(diff)}
+                {fx ? "%" : " bp"} <small>{fx ? "较前月末" : "较上期"}</small>
+              </div>
+              <div className="spark">
+                <Chart
+                  tiny
+                  labels={points.map((_, j) => String(j))}
+                  lines={[
+                    {
+                      name: title,
+                      color: c === "up" ? "#e0645b" : "#069780",
+                      data: points,
+                    },
+                  ]}
+                  height={42}
+                />
+              </div>
+            </button>
+          );
+        })}
+      </div>
+      <div className="overview-grid">
+        <Panel
+          title="收益率曲线"
+          actions={
+            <Tabs
+              options={["中债对比", "中国国债", "美国国债"]}
+              value={view}
+              onChange={setView}
+            />
+          }
+        >
+          {curve ? (
+            <Chart
+              curve
+              unit="%"
+              decimals={4}
+              height={273}
+              labels={m.tenors.map((t) => t + "Y")}
+              lines={lines.filter((l) => !!l.data)}
+            />
+          ) : (
+            <p>暂无数据</p>
+          )}
+        </Panel>
+        <Panel
+          title="关键期限变动"
+          actions={
+            <Tabs
+              options={["1期", "5期", "21期"]}
+              value={interval}
+              onChange={setInterval}
+            />
+          }
+        >
+          <div className="tenor-row head">
+            <span>{key === "us" ? "美债" : "国债"}</span>
+            <span>收益率 %</span>
+            <span>变化 bp</span>
+            <small>{prev?.slice(5)} 对比</small>
+          </div>
+          {curve?.map((v, i) => {
+            const diff = (v - ref?.[i]) * 100;
+            const width = Math.min(
+              48,
+              (Math.abs(diff) /
+                (Math.max(...curve.map((n, j) => Math.abs(n - ref?.[j]))) *
+                  100 || 1)) *
+                47,
+            );
+            return (
+              <div key={i} className="tenor-row">
+                <b>{m.tenors[i]}Y</b>
+                <span>{fmt(v, 4)}</span>
+                <span className={tone(diff)}>{signed(diff)}</span>
+                <div className="bar">
+                  <i
+                    className={tone(diff)}
+                    style={{
+                      width: width + "%",
+                      left: (diff < 0 ? 50 - width : 50) + "%",
+                    }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </Panel>
+      </div>
+      <Panel
+        title={
+          <>
+            <span>历史利差</span>
+            <select value={spread} onChange={(e) => setSpread(e.target.value)}>
+              {spreads.map((x) => (
+                <option key={x}>{x}</option>
+              ))}
+            </select>
+          </>
+        }
+        actions={
+          <>
+            <Tabs options={periods} value={term} onChange={setTerm} />
+            <Export
+              onClick={() =>
+                download(spread, [
+                  ["日期", "利差(bp)"],
+                  ...matched.map((d, i) => [d, +history[i].toFixed(4)]),
+                ])
+              }
+            />
+          </>
+        }
+      >
+        {last != null ? (
+          <div className="spread-section">
+            <Chart
+              labels={matched}
+              height={179}
+              lines={[{ name: spread, data: history, color: colors[1] }]}
+              unit="bp"
+            />
+            <div className="stats">
+              <small>最新利差 · {matched.at(-1)}</small>
+              <strong>
+                {signed(last)} <em>bp</em>
+              </strong>
+              <div>
+                历史分位 <b>{fmt(rank, 1)}%</b>
+              </div>
+              <div>
+                区间均值{" "}
+                <b>
+                  {fmt(history.reduce((a, b) => a + b, 0) / history.length)} bp
+                </b>
+              </div>
+              <div>
+                观测期数 <b>{matched.length}</b>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <p>缺少共同日期</p>
+        )}
+      </Panel>
+      <button className="footlink" onClick={() => go("数据源")}>
+        <ShieldCheck size={15} />
+        公开数据副本 · 参考行情与质量检查
+        <ChevronRight size={14} />
+      </button>
+    </>
+  );
+}
+
+export function Curves({ m }: { m: Market }) {
+  const [key, setKey] = useState<keyof typeof names>("cn");
+  const dates = days(m, key).reverse();
+  const [date, setDate] = useState("");
+  const [base, setBase] = useState("");
+  const [forward, setForward] = useState(false);
+  function select(k: keyof typeof names) {
+    setKey(k);
+    setDate("");
+    setBase("");
+    setForward(false);
+  }
+  function values(d: string) {
+    const v = m.series[key][d];
+    if (!v || !forward) return v;
+    return v.map((n, i) => {
+      const t = m.tenors[i],
+        s = m.tenors[i - 1] || 0;
+      return (
+        (((1 + n / 100) ** t / (1 + (v[i - 1] || 0) / 100) ** s) **
+          (1 / (t - s)) -
+          1) *
+        100
+      );
+    });
+  }
+  const start = dates.includes(date) ? date : dates[0];
+  const end = dates.includes(base) ? base : dates[21] || dates.at(-1)!;
+  const a = values(start),
+    b = values(end);
+  const dayPicker = (val: string, onChange: (s: string) => void) => (
+    <select value={val} onChange={(e) => onChange(e.target.value)}>
+      {dates.map((d) => (
+        <option key={d}>{d}</option>
+      ))}
+    </select>
+  );
+  return (
+    <>
+      <div className="toolbar">
+        <div className="tabs">
+          {Object.entries(names).map(([k, v]) => (
+            <button
+              key={k}
+              className={k === key ? "selected" : ""}
+              onClick={() => select(k as keyof typeof names)}
+            >
+              {v}
+            </button>
+          ))}
+        </div>
+        {key === "zero" && (
+          <Tabs
+            options={["即期利率", "区间远期"]}
+            value={forward ? "区间远期" : "即期利率"}
+            onChange={(v) => setForward(v === "区间远期")}
+          />
+        )}
+      </div>
+      {a && b ? (
+        <>
+          <Panel
+            title={forward ? "区间远期利率" : names[key] + "收益率曲线"}
+            actions={
+              <>
+                {dayPicker(start, setDate)} 对比 {dayPicker(end, setBase)}
+              </>
+            }
+          >
+            <Chart
+              labels={m.tenors.map(
+                (t, i) =>
+                  (forward ? (m.tenors[i - 1] || 0) + "→" : "") + t + "Y",
+              )}
+              curve
+              decimals={4}
+              unit="%"
+              lines={[
+                { name: start, data: a },
+                { name: "对比 " + end, data: b, dashed: true },
+              ]}
+            />
+            {forward && (
+              <p>
+                假设年复利，按相邻即期折现因子之比计算对应区间的年化远期利率。
+              </p>
+            )}
+          </Panel>
+          <Panel
+            title="期限明细"
+            actions={
+              <Export
+                onClick={() =>
+                  download(names[key], [
+                    ["期限", start, end, "变动(bp)"],
+                    ...m.tenors.map((t, i) => [
+                      t,
+                      a[i],
+                      b[i],
+                      +((a[i] - b[i]) * 100).toFixed(4),
+                    ]),
+                  ])
+                }
+              />
+            }
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th>期限（年）</th>
+                  <th>{start} %</th>
+                  <th>{end} %</th>
+                  <th>变动 bp</th>
+                </tr>
+              </thead>
+              <tbody>
+                {m.tenors.map((t, i) => (
+                  <tr key={t}>
+                    <td>
+                      {forward ? (m.tenors[i - 1] || 0) + "→" : ""}
+                      {t}Y
+                    </td>
+                    <td>{fmt(a[i], 4)}</td>
+                    <td>{fmt(b[i], 4)}</td>
+                    <td className={tone(a[i] - b[i])}>
+                      {signed((a[i] - b[i]) * 100)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Panel>
+        </>
+      ) : (
+        <p>当前曲线暂无数据</p>
+      )}
+    </>
+  );
+}
+
+function repeatDates(series: Record<string, number[]>) {
+  const dates = Object.keys(series).sort();
+  const repeats = dates.filter(
+    (d, i) => i > 0 && series[d].every((v, j) => series[dates[i - 1]][j] === v),
+  );
+  return (
+    <span title={repeats.join("、")}>
+      {dates.length < 2 ? "—" : repeats.length}
+    </span>
+  );
+}
+export function Sources({ m }: { m: Market }) {
+  const reports = Object.values(m.reports);
+  return (
+    <>
+      <Metrics
+        items={[
+          [
+            "通过基础校验",
+            reports.filter((r) => r.state === "已校验").length +
+              " / " +
+              reports.length,
+          ],
+          ["快照编号", "#" + m.id],
+          ["汇率月末样本", Object.keys(m.history).length + " / 25"],
+          ["采集时间 · 北京", time(m.asof)],
+        ]}
+      />
+      <Panel title="数据接入状态">
+        <p>
+          工作台采用公开数据副本。直连行情只用于交叉检查。每个来源独立校验日期、数值、重复与缺失，失败时保留前一批次。点击来源可核对原始数据。
+        </p>
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>来源与指标</th>
+                <th>状态</th>
+                <th>最近观测</th>
+                <th>相邻同值</th>
+                <th>记录数</th>
+                <th>文件 SHA-256</th>
+                <th>说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              {Object.entries(m.reports).map(([k, r]) => (
+                <tr key={r.name}>
+                  <td>
+                    <a href={r.url} target="_blank" rel="noreferrer">
+                      {r.name} <ExternalLink size={12} />
+                    </a>
+                  </td>
+                  <td>
+                    <span
+                      className={"tag " + (r.state === "已校验" ? "" : "warn")}
+                    >
+                      {r.state}
+                    </span>
+                  </td>
+                  <td>{r.last || "—"}</td>
+                  <td>{repeatDates(m.series[k])}</td>
+                  <td>{r.count}</td>
+                  <td title={r.sha256}>{r.sha256?.slice(0, 10) || "—"}</td>
+                  <td>{r.error || "距采集日 " + r.age + " 天"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p>
+          相邻同值表示所有选中期限的数值均与上期相同，悬停查看日期。日频超过 5
+          个自然日、月频超过 70
+          日标为过期。美债为财政部平价收益率，中债为到期或即期收益率。基准曲线与汇率中间参考值均不可当作可执行报价。
+        </p>
+      </Panel>
+      <Panel title="交叉核验">
+        <table>
+          <thead>
+            <tr>
+              <th>核对项</th>
+              <th>样本量</th>
+              <th>最大偏差 bp</th>
+              <th>平均偏差 bp</th>
+              <th>阈值 bp</th>
+              <th>结果</th>
+            </tr>
+          </thead>
+          <tbody>
+            {m.checks.map((c) => (
+              <tr key={c.name}>
+                <td>{c.name}</td>
+                <td>{c.n}</td>
+                <td>{fmt(c.max, 4)}</td>
+                <td>{fmt(c.mean, 4)}</td>
+                <td>{c.limit}</td>
+                <td>{c.ok ? "通过" : "待复核"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p>
+          GS10 只核验最近 12 个已发布月份的 10
+          年期日均。同源汇率互逆检查仅验证方向。无同日样本或直连失败时该项不计入，尚无独立验证的来源仅供研究。
+        </p>
+      </Panel>
+    </>
+  );
+}
