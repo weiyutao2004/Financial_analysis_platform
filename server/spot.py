@@ -85,14 +85,14 @@ def select_fund(key, ccy, text, funds, series, today):
         product = funds.get(key)
     if ccy == "CNY" and key in MIRROR and series.get(key):
         # Use only validated history. Newer observations come from the current snapshot.
-        extended = series[key]
-        existing = {r["day"]: r["income"] for r in product["rows"]} if product else {}
-        merged = extended | existing
+        merged = {d: {"day": d, "income": v} for d, v in series[key].items()}
+        if product:
+            merged.update({r["day"]: r for r in product["rows"]})
         product = {
             "name": MIRROR[key],
             "kind": "domestic",
             "currency": "CNY",
-            "rows": [{"day": d, "income": v} for d, v in sorted(merged.items())],
+            "rows": [merged[d] for d in sorted(merged)],
         }
     if not product or product["currency"] != ccy:
         raise ValueError(f"请提供 {ccy} 货币基金数据，不能混用在岸与离岸人民币")
@@ -165,6 +165,40 @@ def index_return(product, first, last):
         return index[b] / index[a]
 
     return value
+
+
+def fund_lines(calendar, local, foreign, local_return, usd_return, cfg):
+    """Same-day observations for context, and native-currency returns using the backtest rules."""
+
+    def rates(product):
+        return {r["day"]: r["rate"] for r in product["rows"] if "rate" in r}
+
+    cny = rates(local)
+    usd = rates(foreign) if foreign else {}
+    fixed = cfg.annual if cfg.mode == "fixed" else 0
+    annual = [
+        [cny.get(d.isoformat()), usd.get(d.isoformat()) if foreign else fixed]
+        for d in calendar
+    ]
+
+    # Start both curves on the same date, including for ETFs missing a close.
+    base = next((d for d in calendar if usd_return(d, d) is not None), None)
+
+    def cumulative(fn, d):
+        if base is None or d < base:
+            return None
+        factor = fn(base, d)
+        return None if factor is None else (factor - 1) * 100
+
+    return {
+        "annual": annual
+        if any(a is not None and b is not None for a, b in annual)
+        else None,
+        "base": base.isoformat() if base else None,
+        "cumulative": [
+            [cumulative(local_return, d), cumulative(usd_return, d)] for d in calendar
+        ],
+    }
 
 
 def money(x):
@@ -323,6 +357,9 @@ def simulate(cfg, snapshot, today):
         "kind": foreign["kind"] if foreign else cfg.mode,
         "stats": main,
         "rows": details,
+        "fundLines": fund_lines(
+            calendar, local, foreign, local_return, usd_return, cfg
+        ),
         "line": [
             [d.isoformat(), quotes[d][2] if d in quotes else None] for d in calendar
         ],

@@ -1,3 +1,5 @@
+import { sourceCatalog } from "./sourceData";
+import { SourceActions } from "./SourceActions";
 import { OnshoreSources } from "./Spot";
 import { ResearchSources } from "./Research";
 import { useState } from "react";
@@ -5,6 +7,7 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   ExternalLink,
+  Download,
   ShieldCheck,
   ChevronRight,
 } from "lucide-react";
@@ -444,15 +447,26 @@ export function Sources({ m }: { m: Market }) {
           ["采集时间 · 北京", time(m.asof)],
         ]}
       />
-      <Panel title="数据接入状态">
+      <Panel
+        title="数据接入状态"
+        actions={
+          <button
+            onClick={() => download("数据来源-快照" + m.id, sourceCatalog(m))}
+          >
+            <Download size={15} />
+            导出来源清单
+          </button>
+        }
+      >
         <p>
-          工作台采用公开数据副本。直连行情只用于交叉检查。每个来源独立校验日期、数值、重复与缺失，失败时保留前一批次。点击来源可核对原始数据。
+          工作台采用公开数据副本。直连行情只用于交叉检查。每个来源独立校验日期、数值、重复与缺失，失败时保留前一批次。点击来源名称打开上游链接。“查看”和“导出”使用当前快照保存的数据，包含缓存记录。
         </p>
         <div className="scroll">
           <table>
             <thead>
               <tr>
                 <th>来源与指标</th>
+                <th>快照数据</th>
                 <th>状态</th>
                 <th>最近观测</th>
                 <th>相邻同值</th>
@@ -470,6 +484,15 @@ export function Sources({ m }: { m: Market }) {
                     </a>
                   </td>
                   <td>
+                    <SourceActions
+                      m={m}
+                      scope="market"
+                      code={k}
+                      name={r.name}
+                      count={r.count}
+                    />
+                  </td>
+                  <td>
                     <span
                       className={"tag " + (r.state === "已校验" ? "" : "warn")}
                     >
@@ -485,6 +508,16 @@ export function Sources({ m }: { m: Market }) {
               ))}
             </tbody>
           </table>
+        </div>
+        <div className="tools source-note">
+          月末 USD/CNH · {Object.keys(m.history).length} 条{" "}
+          <SourceActions
+            m={m}
+            scope="market"
+            code="history"
+            name="月末 USD/CNH"
+            count={Object.keys(m.history).length}
+          />
         </div>
         <p>
           相邻同值表示所有选中期限的数值均与上期相同，悬停查看日期。日频超过 5

@@ -1,3 +1,4 @@
+import { SourceActions } from "./SourceActions";
 import { useState } from "react";
 import { Upload, Trash2, ArrowRight, FileDown } from "lucide-react";
 import {
@@ -46,6 +47,7 @@ export type QuoteRow = {
 export type Research = {
   spot?: Record<string, number>;
   funds: Record<string, Fund>;
+  alternateFunds?: Record<string, Record<string, Fund>>;
   contracts: Record<string, QuoteRow[]>;
   reports: Record<string, Feed>;
 };
@@ -416,11 +418,17 @@ export function ResearchSources({ m }: { m: Market }) {
         <table>
           <thead>
             <tr>
-              {["来源", "状态", "最近观测", "记录", "SHA-256", "说明"].map(
-                (t) => (
-                  <th key={t}>{t}</th>
-                ),
-              )}
+              {[
+                "来源",
+                "快照数据",
+                "状态",
+                "最近观测",
+                "记录",
+                "SHA-256",
+                "说明",
+              ].map((t) => (
+                <th key={t}>{t}</th>
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -430,6 +438,15 @@ export function ResearchSources({ m }: { m: Market }) {
                   <a href={r.url} target="_blank" rel="noreferrer">
                     {r.name} ↗
                   </a>
+                </td>
+                <td>
+                  <SourceActions
+                    m={m}
+                    scope="research"
+                    code={k}
+                    name={r.name}
+                    count={r.count}
+                  />
                 </td>
                 <td>
                   <span

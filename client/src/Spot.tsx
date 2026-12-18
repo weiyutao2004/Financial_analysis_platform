@@ -1,3 +1,4 @@
+import { SourceActions } from "./SourceActions";
 import { useState, type ReactNode } from "react";
 import {
   ArrowRight,
@@ -20,7 +21,15 @@ import {
   type Market,
 } from "./common";
 import { type DeskProps } from "./Research";
-import { SpotChart, outcome, reasons, type WindowRow } from "./SpotChart";
+import {
+  SpotChart,
+  outcome,
+  reasons,
+  type WindowRow,
+  type FundLines,
+  type FundView,
+  type View,
+} from "./SpotChart";
 import "./spot.css";
 
 type Term = {
@@ -39,6 +48,7 @@ type Result = {
   foreignName: string | null;
   kind: string;
   line: [string, number | null][];
+  fundLines: FundLines;
   rows: WindowRow[];
   terms: Term[];
   buckets: number[];
@@ -286,6 +296,8 @@ function Results({
   m,
   data,
   cfg,
+  controls,
+  codes,
   picked,
   pick,
   change,
@@ -293,6 +305,8 @@ function Results({
   m: Market;
   data: Result;
   cfg: typeof defaults;
+  controls: FundView;
+  codes: [string, string];
   picked: string;
   pick: (d: string) => void;
   change: (n: number) => void;
@@ -406,6 +420,10 @@ function Results({
         </div>
         <SpotChart
           line={data.line}
+          funds={data.fundLines}
+          codes={codes}
+          controls={controls}
+          kind={data.kind}
           selected={selected}
           rows={rows}
           pick={pick}
@@ -673,6 +691,7 @@ export function Spot({ m, session, fund, go }: DeskProps) {
     ? chosenForeign
     : away;
   const [cfg, set] = useState(defaults);
+  const [view, changeView] = useState<View>("annual");
   const [picked, pick] = useState("");
   const [uploads, upload] = useState<
     Record<string, { name: string; text: string }>
@@ -728,6 +747,7 @@ export function Spot({ m, session, fund, go }: DeskProps) {
           <button
             onClick={() => {
               pick("");
+              changeView("annual");
               set(defaults);
               chooseLocal(home);
               chooseForeign(away);
@@ -904,6 +924,11 @@ export function Spot({ m, session, fund, go }: DeskProps) {
           m={m}
           data={value}
           cfg={cfg}
+          controls={{ view, changeView }}
+          codes={[
+            fileKey(local) === "file" ? "" : local,
+            mode === "fund" && fileKey(foreign) !== "file" ? foreign : "",
+          ]}
           picked={picked}
           pick={pick}
           change={term}
@@ -924,6 +949,7 @@ export function OnshoreSources({ m }: { m: Market }) {
             <tr>
               {[
                 "来源",
+                "快照数据",
                 "状态",
                 "起始日",
                 "最近观测",
@@ -942,6 +968,15 @@ export function OnshoreSources({ m }: { m: Market }) {
                   <a href={r.url} target="_blank" rel="noreferrer">
                     {r.name} ↗
                   </a>
+                </td>
+                <td>
+                  <SourceActions
+                    m={m}
+                    scope="onshore"
+                    code={k}
+                    name={r.name}
+                    count={r.count}
+                  />
                 </td>
                 <td>
                   <span

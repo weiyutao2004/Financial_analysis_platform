@@ -338,3 +338,58 @@ def test_audit_recomputes_both_legs_to_cents(monkeypatch):
     monkeypatch.setattr(spot, "simulate", lambda *_: result)
     with pytest.raises(ValueError, match="无法对账"):
         spot_audit.check(snap)
+
+
+def test_fund_lines_use_observation_dates_and_backtest_accrual_separately():
+    snap = data(income=1)
+    product = snap["research"]["funds"]["000198"]
+    for row in product["rows"]:
+        row["rate"] = 3.71
+    snap["onshore"]["series"]["000198"] = {"2024-01-14": 1}
+    snap["research"]["funds"]["VMFXX"] = {
+        "kind": "rate",
+        "currency": "USD",
+        "name": "USD",
+        "rows": [
+            {"day": "2024-01-13", "rate": 3.65},
+            {"day": "2024-01-15", "rate": 7.3},
+            {"day": "2024-01-17", "rate": 4.5},
+            {"day": "2024-02-02", "rate": 4.5},
+        ],
+    }
+    result = run(snap, mode="fund")
+    curves = result["fundLines"]
+    assert len(curves["annual"]) == len(curves["cumulative"]) == len(result["line"])
+    assert curves["base"] == result["line"][0][0] == "2024-01-15"
+    assert curves["annual"][:3] == [[3.71, 7.3], [3.71, None], [3.71, 4.5]]
+    assert curves["cumulative"][0] == [0, 0]
+    assert curves["cumulative"][1] == pytest.approx(
+        [0.01, 0.01]
+    )  # lagged 3.65%, not the same day's 7.30%
+    assert curves["cumulative"][-1][1] is None
+    # Changing entry filters and transaction costs should not change the native currency lines.
+    alt = run(snap, mode="fund", start="2024-01-25", interval="weekly", term=7, fee=20)
+    assert alt["fundLines"] == curves
+
+
+def test_fund_lines_uploaded_income_and_gaps():
+    result = run({}, **files())
+    curves = result["fundLines"]
+    assert curves["annual"] is None
+    assert curves["cumulative"][1] == pytest.approx([0.0042, 0.0112])
+    snap = data(income=1)
+    del snap["research"]["funds"]["000198"]["rows"][5]
+    curves = run(snap)["fundLines"]
+    assert curves["cumulative"][4][0] is not None
+    assert curves["cumulative"][5] == [None, 0]
+    assert curves["cumulative"][-1] == [None, 0]
+
+
+def test_fund_lines_fixed_rate_and_cash():
+    snap = data()
+    for row in snap["research"]["funds"]["000198"]["rows"]:
+        row["rate"] = 0.8
+    assert run(snap)["fundLines"]["annual"][0] == [0.8, 0]
+    curves = run(snap, mode="fixed", annual=3.65)["fundLines"]
+    assert curves["annual"][0] == [0.8, 3.65]
+    assert curves["cumulative"][5] == pytest.approx([0, 0.07])

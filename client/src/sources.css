@@ -1,0 +1,114 @@
+.source-actions {
+  display: inline-flex;
+  gap: 13px;
+  align-items: center;
+}
+.source-actions button.text {
+  gap: 4px;
+  font-size: 13px;
+}
+.source-actions + small {
+  display: block;
+}
+.source-preview {
+  border: 0;
+  border-radius: 13px;
+  padding: 22px;
+  width: min(1080px, 94vw);
+  height: min(760px, 88dvh);
+  max-width: 96vw;
+  color: #1c354a;
+  box-shadow: 0 22px 80px #0c253c38;
+}
+.source-preview[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.source-preview::backdrop {
+  background: #0e283f66;
+}
+body:has(.source-preview[open]) {
+  overflow: hidden;
+}
+.source-preview .source-meta {
+  font-size: 13px;
+  color: #61758b;
+  margin-top: -7px;
+}
+.source-preview .toolbar {
+  flex-shrink: 0;
+}
+.source-preview .search input {
+  max-width: 100%;
+  width: 260px;
+}
+.source-preview .source-observations {
+  flex: 1;
+  min-height: 0;
+  border-radius: 7px;
+  border: 1px solid var(--edge);
+}
+.source-observations thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.source-observations td {
+  padding: 9px 12px;
+}
+.source-observations p {
+  text-align: center;
+  margin-top: 50px;
+}
+.source-preview button:disabled {
+  cursor: default;
+}
+@media (max-width: 620px) {
+  .source-preview {
+    padding: 14px;
+    height: 94dvh;
+    gap: 10px;
+  }
+  .source-preview .toolbar {
+    gap: 8px;
+  }
+  .source-preview h2 {
+    max-width: calc(100% - 32px);
+    font-size: 15px;
+  }
+  .source-preview .source-meta,
+  .source-preview .muted {
+    font-size: 12px;
+  }
+  .source-preview .search {
+    width: 100%;
+  }
+  .source-preview .search input {
+    width: 100%;
+  }
+  .source-preview .tools {
+    gap: 6px;
+  }
+  .source-preview button {
+    padding: 5px 8px;
+  }
+  .source-preview .tools {
+    margin-left: auto;
+  }
+}
+.source-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 20px;
+}
+.source-observations tr > :first-child {
+  position: sticky;
+  left: 0;
+}
+.source-observations td:first-child {
+  background: white;
+}
+.source-observations tbody tr:hover td:first-child {
+  background: #f7fbfc;
+}

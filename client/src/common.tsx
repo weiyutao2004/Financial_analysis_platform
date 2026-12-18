@@ -62,7 +62,10 @@ export type Feed = {
   sha256?: string;
 };
 export type Market = {
-  onshore?: { reports: Record<string, Omit<Feed, "age"> & { first?: string }> };
+  onshore?: {
+    reports: Record<string, Omit<Feed, "age"> & { first?: string }>;
+    series: Record<string, Record<string, number | [number, number]>>;
+  };
   research?: import("./Research").Research;
   asof: string;
   id: number;

@@ -227,3 +227,27 @@ def test_api_no_market_mutations(tmp_path, monkeypatch):
             == 422
         )
         assert len(store.versions()) == 1 and "research" not in store.market()
+
+
+def test_preserve_alternate_fund_history_by_vendor(monkeypatch):
+    def fetch(k):
+        return (b"x", k, "") if k in {"cny", "000198"} else (b"", None, "offline")
+
+    def parse(k, *_):
+        return {
+            "000198": {
+                "rows": [{"day": "2024-01-15", "income": 1 if k == "cny" else 2}]
+            }
+        }
+
+    monkeypatch.setattr(research, "fetch_source", fetch)
+    monkeypatch.setattr(research, "parse_funds", parse)
+    snap = research.refresh_research(None, TODAY)
+    assert snap["funds"]["000198"]["source"] == "000198"
+    assert snap["alternateFunds"]["cny"]["000198"]["rows"][0]["income"] == 1
+    before = deepcopy(snap)
+    monkeypatch.setattr(research, "fetch_source", lambda k: (b"", None, "offline"))
+    cached = research.refresh_research(snap, TODAY)
+    assert cached["alternateFunds"] == snap["alternateFunds"] and snap == before
+    assert cached["reports"]["cny"]["state"] == "缓存"
+    assert cached["funds"]["000198"]["rows"][0]["income"] == 2

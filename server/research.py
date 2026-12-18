@@ -290,6 +290,11 @@ def fetch_source(key, sources=SOURCES, limit=None):
 def refresh_research(previous, today):
     old = previous or {}
     funds = old.get("funds", {}).copy()
+    # Keep alternate vendors' observations for source-specific previews and exports.
+    by_source = {k: dict(v) for k, v in old.get("alternateFunds", {}).items()}
+    for code, product in funds.items():
+        if vendor := product.get("source"):
+            by_source.setdefault(vendor, {})[code] = product
     contracts = old.get("contracts", {})
     spot = old.get("spot", {})
     reports = {}
@@ -336,12 +341,7 @@ def refresh_research(previous, today):
             parsed = parse_funds(key, raw, today)
             for code, v in parsed.items():
                 v["source"] = key
-                existing = funds.get(code, {})
-                prior = existing.get("rows", [])
-                if prior and existing.get("source") != key:
-                    if prior[-1]["day"] > v["rows"][-1]["day"]:
-                        continue
-                    prior = []
+                prior = by_source.get(key, {}).get(code, {}).get("rows", [])
                 if prior and (
                     v["rows"][-1]["day"] < prior[-1]["day"]
                     or len(v["rows"]) < len(prior) * 0.9
@@ -349,6 +349,7 @@ def refresh_research(previous, today):
                     raise ValueError("历史缩短或日期倒退")
             dates = [r["day"] for f in parsed.values() for r in f["rows"]]
             report(key, "", dates, len(dates))
+            by_source[key] = parsed
             for code, product in parsed.items():
                 previous_rows = funds.get(code, {}).get("rows", [])
                 if (
@@ -369,4 +370,14 @@ def refresh_research(previous, today):
     except errors as exc:
         for k in ARCHIVE_HASH:
             report(k, batches[k][2] or str(exc)[:75], [], 0)
-    return {"funds": funds, "contracts": contracts, "spot": spot, "reports": reports}
+    # Do not duplicate the active fund history in large JSON snapshots.
+    for code, product in funds.items():
+        if vendor := product.get("source"):
+            by_source[vendor].pop(code, None)
+    return {
+        "funds": funds,
+        "alternateFunds": {k: v for k, v in by_source.items() if v},
+        "contracts": contracts,
+        "spot": spot,
+        "reports": reports,
+    }

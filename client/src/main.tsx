@@ -163,7 +163,7 @@ function App() {
           <Activity size={17} />
           <div>
             {market ? "服务已连接" : "等待数据"}
-            <small>研究终端 · v0.3</small>
+            <small>研究终端 · v0.3.1</small>
           </div>
         </div>
       </aside>

@@ -157,3 +157,86 @@ button.text.spot-down {
     max-width: 49vw;
   }
 }
+
+.spot-frame {
+  position: relative;
+}
+.spot-frame.with-funds .spot-plot {
+  height: 542px;
+}
+.spot-fund-key,
+.spot-pnl-label {
+  position: absolute;
+  left: 0;
+  top: 51.5%;
+  font-size: 12px;
+  color: #435d77;
+}
+.spot-frame.with-funds .spot-pnl-label {
+  top: 67%;
+}
+.spot-pnl-label {
+  pointer-events: none;
+}
+.spot-fund-key {
+  top: 38.5%;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.spot-fund-key button.text {
+  gap: 6px;
+  font-size: 13px;
+}
+.spot-fund-key i {
+  width: 17px;
+  border-top: 3px solid;
+  border-radius: 2px;
+}
+.spot-fund-key [aria-pressed="false"] i {
+  border-top-style: dotted;
+}
+.spot-fund-key small {
+  font-size: 12px;
+}
+.spot-legend .fund-tabs {
+  margin-left: auto;
+}
+.fund-tabs button:disabled {
+  cursor: default;
+}
+.panel p.spot-fund-hint {
+  margin-top: 4px;
+}
+@media (max-width: 760px) {
+  .spot-frame.with-funds .spot-plot {
+    height: 465px;
+  }
+  .spot-fund-key {
+    top: 39%;
+    gap: 10px;
+  }
+  .spot-fund-key small {
+    display: none;
+  }
+  .spot-fund-key button.text {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .spot-fund-key i {
+    width: 12px;
+  }
+  .spot-legend .fund-tabs {
+    margin-left: 0;
+  }
+}
+@media (max-width: 480px) {
+  .spot-fund-key b {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .spot-fund-key .spot-fund-code {
+    display: none;
+  }
+}
