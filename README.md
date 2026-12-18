@@ -2,9 +2,25 @@
 
 面向日终研究的 C/S 应用。服务器提供 FastAPI、QuantLib、行情快照与持仓存储，React 客户端在浏览器或独立桌面窗口中使用。已验证 Python 3.12、Node.js 24、PostgreSQL 16 和 Chromium。
 
-## 快速启动
+## 一键启动
 
-在解压后的项目根目录操作。发布压缩包内有已构建的 client/dist 和采集于 2026-12-18 的只读研究样本来源快照，默认写入本地 SQLite 库。单独的 Git 源码需先构建客户端。
+先安装 [Python 3.12](https://www.python.org/downloads/)（最低 3.11，需包含 `venv` 和 `pip`）。Windows 安装时勾选 **Add Python to PATH**。已有旧版仓库的用户先运行 `git pull`，再从项目根目录启动。
+
+| 操作系统 | 启动方式 |
+| --- | --- |
+| Windows | 双击 `start.bat` |
+| macOS | 双击 `start.command`。从 ZIP 解压后若缺少执行权限，在终端运行 `sh start.command` |
+| Linux | 运行 `./start.sh` 或 `sh start.sh` |
+
+首次运行需要联网。脚本在项目的 `.venv` 中安装 Python 依赖，优先使用已安装的 Node.js 和 npm。若缺少兼容版本，会用 PyPI 的 `nodejs-wheel` 在该虚拟环境中安装 Node.js 24 和 npm。该软件包没有适配当前平台的版本时，请先安装 [Node.js 24](https://nodejs.org/) 再启动。
+
+脚本按锁文件安装前端依赖并构建页面，再启动服务、等待行情初始化，最后打开 Chrome、Edge 或默认浏览器。后续启动会检查依赖并复用有效的构建。看到“服务已就绪”后，如窗口未自动弹出，可在浏览器中输入 `127.0.0.1:8765`。
+
+保留第一次启动的终端窗口，按 **Ctrl+C** 停止服务。重复启动会复用已运行的服务。更新代码后，先停止旧服务再启动。若端口被其他程序占用，可在命令行增加 `--port 8766`，仅需服务端时增加 `--no-browser`。例如 Windows 用 `.\start.bat --port 8766`，macOS 和 Linux 用 `sh start.sh --port 8766`。
+
+## 手动启动
+
+默认使用本地 SQLite。使用 Git 源码手动启动时，先在项目根目录运行 `npm --prefix client ci` 和 `npm --prefix client run build`。若使用已包含 `client/dist` 的发布包，可跳过前端构建。
 
 ```bash
 python3 -m venv .venv
