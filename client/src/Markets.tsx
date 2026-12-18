@@ -1,3 +1,4 @@
+import { ResearchSources } from "./Research";
 import { useState } from "react";
 import {
   ArrowDownRight,
@@ -267,7 +268,13 @@ export function Overview({ m, go }: Props) {
   );
 }
 
-export function Curves({ m }: { m: Market }) {
+export function Curves({
+  m,
+  showChart,
+}: {
+  m: Market;
+  showChart: (asset: string) => void;
+}) {
   const [key, setKey] = useState<keyof typeof names>("cn");
   const dates = days(m, key).reverse();
   const [date, setDate] = useState("");
@@ -318,6 +325,7 @@ export function Curves({ m }: { m: Market }) {
             </button>
           ))}
         </div>
+        <button onClick={() => showChart(names[key])}>查看历史 K 线</button>
         {key === "zero" && (
           <Tabs
             options={["即期利率", "区间远期"]}
@@ -483,6 +491,7 @@ export function Sources({ m }: { m: Market }) {
           日标为过期。美债为财政部平价收益率，中债为到期或即期收益率。基准曲线与汇率中间参考值均不可当作可执行报价。
         </p>
       </Panel>
+      <ResearchSources m={m} />
       <Panel title="交叉核验">
         <table>
           <thead>

@@ -2,6 +2,9 @@ import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Activity,
+  Coins,
+  ChartCandlestick,
+  History,
   ArrowLeftRight,
   BriefcaseBusiness,
   Calculator,
@@ -19,18 +22,27 @@ import { api, time, type Market, type Book, type Instrument } from "./common";
 import { Overview, Curves, Sources } from "./Markets";
 import { Library, Pricing, Portfolio, instrument } from "./Bonds";
 import { Carry } from "./Carry";
+import { Candles } from "./Candles";
+import { Funds, empty } from "./Research";
+import { Backtest } from "./Backtest";
 import "./style.css";
 
 const nav = [
   ["市场概览", LayoutDashboard],
   ["收益率曲线", ChartNoAxesCombined],
+  ["行情 K 线", ChartCandlestick],
+  ["货币基金", Coins],
   ["债券库", TableProperties],
   ["单券定价", Calculator],
   ["组合风险", BriefcaseBusiness],
   ["外汇套息", ArrowLeftRight],
+  ["期货回测", History],
   ["数据源", Database],
 ] as const;
 function App() {
+  const [fund, choose] = useState("");
+  const [contract, setContract] = useState("");
+  const [session, update] = useState(empty);
   const [active, setActive] = useState("市场概览");
   const [menu, setMenu] = useState(false);
   const [market, setMarket] = useState<Market>();
@@ -71,6 +83,7 @@ function App() {
     }
   }, [status]);
   const go = (page: string) => {
+    setContract("");
     setActive(page);
     setMenu(false);
     window.scrollTo(0, 0);
@@ -94,6 +107,11 @@ function App() {
       lock(false);
     }
   }
+  const showChart = (t: string) => {
+    go("行情 K 线");
+    setContract(t);
+  };
+  const desk = { go, fund, choose, session, update };
   const problem =
     market &&
     ["cn", "cdb", "us", "zero", "fx"].some(
@@ -118,9 +136,9 @@ function App() {
         <nav>
           {nav.map(([title, Icon], i) => (
             <React.Fragment key={title}>
-              {[0, 3, 6].includes(i) && (
+              {[0, 5, 9].includes(i) && (
                 <small>
-                  {i === 0 ? "市场研究" : i === 3 ? "分析工具" : "系统"}
+                  {i === 0 ? "市场研究" : i === 5 ? "分析工具" : "系统"}
                 </small>
               )}
               <button
@@ -129,7 +147,7 @@ function App() {
               >
                 <Icon size={18} strokeWidth={1.8} />
                 {title}
-                {i === 6 &&
+                {i === 9 &&
                   market &&
                   Object.values(market.reports).some(
                     (r) => r.state !== "已校验",
@@ -142,7 +160,7 @@ function App() {
           <Activity size={17} />
           <div>
             {market ? "服务已连接" : "等待数据"}
-            <small>研究终端 · v0.1</small>
+            <small>研究终端 · v0.2</small>
           </div>
         </div>
       </aside>
@@ -195,7 +213,9 @@ function App() {
           {market ? (
             <div className="stack" key={market.id}>
               {active === "市场概览" && <Overview m={market} go={go} />}
-              {active === "收益率曲线" && <Curves m={market} />}
+              {active === "收益率曲线" && (
+                <Curves m={market} showChart={showChart} />
+              )}
               {active === "债券库" && <Library m={market} {...props} />}
               {active === "单券定价" && (
                 <Pricing
@@ -212,7 +232,24 @@ function App() {
                 />
               )}
               {active === "组合风险" && <Portfolio m={market} {...props} />}
-              {active === "外汇套息" && <Carry m={market} />}
+              {active === "外汇套息" && (
+                <>
+                  <div className="toolbar">
+                    <span className="muted">美元短债 · 远期情景</span>
+                    <button className="primary" onClick={() => go("期货回测")}>
+                      货币基金与期货回测
+                    </button>
+                  </div>
+                  <Carry m={market} />
+                </>
+              )}
+              {active === "行情 K 线" && (
+                <Candles m={market} initial={contract} />
+              )}
+              {active === "货币基金" && <Funds m={market} {...desk} />}
+              {active === "期货回测" && (
+                <Backtest m={market} {...desk} showContract={showChart} />
+              )}
               {active === "数据源" && <Sources m={market} />}
             </div>
           ) : (

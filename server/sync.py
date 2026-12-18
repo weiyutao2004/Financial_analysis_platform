@@ -1,9 +1,16 @@
+from datetime import datetime
+
 from . import store
 from .market import refresh
+from .research import refresh_research
 
 
 def sync():
-    data = refresh(store.market())
+    old = store.market() or {}
+    data = refresh(old)
+    data["research"] = refresh_research(
+        old.get("research"), datetime.fromisoformat(data["asof"]).date()
+    )
     return store.save_market(data)
 
 
@@ -12,6 +19,8 @@ if __name__ == "__main__":
     market = sync()
     for k, r in market["reports"].items():
         print(k, r["name"], r["state"], r["last"], r["count"], r.get("error", ""))
+    for k, r in market["research"]["reports"].items():
+        print(k, r["state"], r["last"], r["count"], r["error"])
     print("外汇历史", len(market["history"]), market["checks"])
     if not all(
         market["reports"][k]["state"] == "已校验"

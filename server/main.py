@@ -5,7 +5,7 @@ import os
 import secrets
 import threading
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile, ZipFile
 
@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
-from . import store
+from . import backtest, store
 from .analytics import Bond, Book, Carry, analyze, carry, model_bonds, price
 from .sync import sync
 
@@ -145,6 +145,26 @@ def fx(params: Carry, snapshot: int):
     if not data:
         raise HTTPException(404, "快照不存在")
     return carry(params, data["history"])
+
+
+@app.post("/api/research/import")
+def research_import(files: backtest.Files):
+    try:
+        return backtest.imports(files, datetime.now(UTC).date())
+    except (ValueError, csv.Error, OverflowError) as exc:
+        raise HTTPException(422, "导入失败 · " + str(exc)[:120]) from exc
+
+
+@app.post("/api/backtest")
+def simulate(params: backtest.Settings, snapshot: int):
+    data = store.market(snapshot)
+    if not data:
+        raise HTTPException(404, "快照不存在")
+    try:
+        research = data.get("research", {"funds": {}, "contracts": {}})
+        return backtest.simulate(params, research, datetime.now(UTC).date())
+    except (ValueError, csv.Error, OverflowError) as exc:
+        raise HTTPException(422, str(exc)[:120]) from exc
 
 
 @app.post("/api/import")

@@ -62,6 +62,7 @@ export type Feed = {
   sha256?: string;
 };
 export type Market = {
+  research?: import("./Research").Research;
   asof: string;
   id: number;
   tenors: number[];
@@ -143,6 +144,7 @@ export function useAnalysis<T>(
   }>();
   const key = JSON.stringify(body);
   useEffect(() => {
+    if (body === null) return;
     let active = true;
     const timer = setTimeout(
       () =>

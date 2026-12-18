@@ -35,7 +35,7 @@ def main():
         from . import store, sync
 
         store.schema.create_all(store.engine)
-        if not store.market():
+        if "research" not in (store.market() or {}):
             print("首次启动，正在采集公开数据…", flush=True)
             sync.sync()
         uvicorn.run(
