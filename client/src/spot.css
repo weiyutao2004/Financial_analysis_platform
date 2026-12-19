@@ -240,3 +240,77 @@ button.text.spot-down {
     display: none;
   }
 }
+
+.yield-breakdown,
+.rate-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  font-variant-numeric: tabular-nums;
+  color: #4c657c;
+  font-size: 13px;
+}
+.yield-breakdown {
+  margin: 10px 0 14px;
+}
+.yield-breakdown b,
+.rate-row b {
+  color: #203b56;
+}
+.yield-compound,
+.yield-simple {
+  color: #007765;
+}
+.yield-interpolated {
+  color: #97560b;
+}
+.yield-alternate {
+  color: #5f53b1;
+}
+.spot-rate-detail {
+  border: 1px solid #dfe8ef;
+  background: #f8fbfd;
+  border-radius: 8px;
+  margin: 4px 0 9px;
+  padding: 10px 14px;
+}
+.rate-row + .rate-row {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid #e0e9ef;
+}
+.rate-row small {
+  margin-left: 6px;
+  font-size: 12px;
+}
+.rate-row b {
+  min-width: 160px;
+  font-size: 12px;
+}
+.rate-row strong {
+  display: inline;
+  margin: 0 0 0 3px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+.rate-row > span {
+  white-space: nowrap;
+}
+@media (max-width: 1050px) {
+  .spot-fund-key small {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .rate-row {
+    gap: 4px 12px;
+  }
+  .rate-row b {
+    width: 100%;
+  }
+  .fund-tabs button {
+    font-size: 12px;
+  }
+}

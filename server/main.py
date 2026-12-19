@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
-from . import backtest, onshore, spot, store
+from . import backtest, fund_rates, onshore, spot, store
 from .analytics import Bond, Book, Carry, analyze, carry, model_bonds, price
 from .lab import router as lab_router
 from .live import Feed
@@ -125,10 +125,12 @@ def market(snapshot: int | None = None):
     data = store.market(snapshot)
     if data is None:
         raise HTTPException(404, "尚无行情，请先同步数据")
+    extended = onshore.extended_funds(data)
     return dict(
         **data,
         versions=store.versions(),
-        domesticHistory=onshore.extended_funds(data),
+        domesticHistory=extended,
+        fundYields=fund_rates.catalog(data.get("research", {}), extended),
         models=quotation(analyze, model_bonds(data), 0)["rows"],
     )
 
@@ -182,7 +184,8 @@ def fx(params: Carry, snapshot: int):
 @app.post("/api/research/import")
 def research_import(files: backtest.Files):
     try:
-        return backtest.imports(files, datetime.now(UTC).date())
+        result = backtest.imports(files, datetime.now(UTC).date())
+        return result | {"fundYields": fund_rates.catalog(result)}
     except (ValueError, csv.Error, OverflowError) as exc:
         raise HTTPException(422, "导入失败 · " + str(exc)[:120]) from exc
 

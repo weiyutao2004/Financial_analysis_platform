@@ -1,4 +1,12 @@
-import { fundChart, fundCatalog, sourceLabel } from "./fundHistory";
+import {
+  fundChart,
+  fundCatalog,
+  sourceLabel,
+  yieldCounts,
+  yieldSource,
+  yieldRows,
+  type FundYields,
+} from "./fundHistory";
 import { codes } from "./cross";
 import { SourceActions } from "./SourceActions";
 import { useState } from "react";
@@ -63,7 +71,7 @@ export type Research = {
 type Files = { income?: string; quotes?: string };
 export type Session = {
   files: Files;
-  extra: Pick<Research, "funds" | "contracts">;
+  extra: Pick<Research, "funds" | "contracts"> & { fundYields?: FundYields };
 };
 export const empty: Session = {
   files: {},
@@ -170,24 +178,30 @@ export function Funds(
   const rows = f?.rows ?? [];
   const last = rows.at(-1);
   const range = period || (f?.coverage ? "全部" : "1 年");
-  const options =
-    f?.kind === "domestic"
-      ? f.coverage
-        ? f.coverage.rates
-          ? ["万份收益", "七日年化"]
-          : ["万份收益"]
-        : ["七日年化", "万份收益"]
-      : f?.kind === "rate"
-        ? ["七日年化"]
-        : f?.kind === "income"
-          ? ["万份收益", "累计收益"]
-          : ["累计收益"];
+  const seriesFor = (k: string) =>
+    session.extra.fundYields?.[k] ?? m.fundYields?.[k];
+  const series = seriesFor(code);
+  const chartRows = yieldRows(rows, series);
+  const annualAvailable = chartRows.some((r) => r.displayRate != null);
+  const options = [
+    ...(annualAvailable ? ["七日年化"] : []),
+    ...(f?.kind === "domestic" || f?.kind === "income" ? ["万份收益"] : []),
+    ...(f?.kind === "income" || f?.kind === "etf" || f?.kind === "nav"
+      ? ["累计收益"]
+      : []),
+  ];
   const metric = options.includes(display) ? display : options[0];
   const span =
     ({ "3 个月": 90, "1 年": 365, 全部: 100000 }[range] ?? 365) * 86400000;
-  const history = rows.filter(
-    (v) => Date.parse(v.day) >= Date.parse(last!.day) - span,
+  const annual = metric === "七日年化";
+  const originals = new Set(rows.map((r) => r.day));
+  const history = chartRows.filter(
+    (v) =>
+      (annual || originals.has(v.day)) &&
+      Date.parse(v.day) >= Date.parse(last!.day) - span,
   );
+  const origins = new Map(history.map((r) => [r.day, r.rateOrigin]));
+  const counts = yieldCounts(series);
   const unit = metric === "万份收益" ? f?.currency : "%";
   const { labels, points, valid } = fundChart(history, metric);
   const missing = Object.entries(m.research?.reports ?? {}).filter(
@@ -218,6 +232,9 @@ export function Funds(
               {Object.entries(products).map(([k, p]) => {
                 const x = p.rows.at(-1)!;
                 const source = sourceLabel(m, k, p);
+                const yields = seriesFor(k);
+                const latest = x.rate ?? yields?.[x.day]?.[0];
+                const total = yieldCounts(yields).total;
                 return (
                   <tr
                     key={k}
@@ -231,13 +248,18 @@ export function Funds(
                     <td>{p.name}</td>
                     <td>{p.currency}</td>
                     <td>{x.day}</td>
-                    <td>{x.rate != null ? fmt(x.rate, 3) + "%" : "—"}</td>
+                    <td>
+                      {latest != null ? fmt(latest, 3) + "%" : "—"}
+                      {latest != null && x.rate == null && (
+                        <small> · 复算</small>
+                      )}
+                    </td>
                     <td>{fmt(x.income, 4)}</td>
                     <td>
                       {p.rows.length}
-                      {p.coverage && (
+                      {total > 0 && (
                         <div>
-                          <small>七日年化 {p.coverage.rates} 条</small>
+                          <small>年化展示 {total} 天</small>
                         </div>
                       )}
                     </td>
@@ -346,8 +368,29 @@ export function Funds(
               <div className="source-note">
                 {f.name} · 长历史 {f.coverage.long} 条，近期 {f.coverage.recent}{" "}
                 条，重合 {f.coverage.overlap} 天。按日期去重后共 {rows.length}{" "}
-                天，含万份收益 {f.coverage.income} 条、七日年化{" "}
-                {f.coverage.rates} 条。即期回测按每日万份收益计息。
+                天，万份收益 {f.coverage.income}{" "}
+                条。即期回测按每日万份收益计息。
+              </div>
+            )}
+            {annual && counts.total > 0 && (
+              <div className="yield-breakdown">
+                <b>全部年化 {counts.total} 天</b>
+                {(
+                  [
+                    "reported",
+                    "alternate",
+                    "simple",
+                    "compound",
+                    "interpolated",
+                  ] as const
+                ).map(
+                  (k) =>
+                    counts[k] > 0 && (
+                      <span key={k} className={"yield-" + k}>
+                        {yieldSource[k]} {counts[k]}
+                      </span>
+                    ),
+                )}
               </div>
             )}
             {valid.length ? (
@@ -364,7 +407,18 @@ export function Funds(
                 </div>
                 <Chart
                   labels={labels}
-                  lines={[{ name: f.name + " · " + metric, data: points }]}
+                  lines={[
+                    {
+                      name: f.name + " · " + metric,
+                      data: points,
+                      notes: annual
+                        ? labels.map((d) => {
+                            const tag = origins.get(d);
+                            return tag ? yieldSource[tag] : "";
+                          })
+                        : undefined,
+                    },
+                  ]}
                   decimals={4}
                   unit={unit}
                 />
@@ -373,6 +427,8 @@ export function Funds(
               <p>所选区间没有{metric}观测，请切换指标或时间范围。</p>
             )}
             <p>
+              {annual &&
+                "七日年化优先采用观测值。缺失时以连续七个自然日的万份收益复算，再对不超过 7 天的内部缺口线性插值。插值含后续信息，仅供展示。 "}
               {f.kind === "rate"
                 ? "历史七日 SEC 年化来自 mmf-yields 公开副本，含整理与修订值。年化仅用作利率参考，回测按滞后数据估算。"
                 : f.kind === "domestic"
@@ -394,19 +450,27 @@ export function Funds(
             </p>
           </Panel>
           <Panel
-            title={"历史明细 · " + history.length + " 条（" + range + "）"}
+            title={
+              (annual ? "年化明细 · " : "历史明细 · ") +
+              history.length +
+              " 条（" +
+              range +
+              "）"
+            }
             actions={
               <Export
                 onClick={() =>
                   download(code, [
                     [
                       "日期",
-                      "七日年化%",
+                      "原始七日年化%",
                       "万份收益",
                       "复权值或累计指数",
                       "披露日",
                       "申购",
                       "赎回",
+                      "展示七日年化%（不计息）",
+                      "年化来源",
                     ],
                     ...history.map((r) => [
                       r.day,
@@ -416,6 +480,8 @@ export function Funds(
                       r.published,
                       r.buy,
                       r.sell,
+                      r.displayRate,
+                      r.rateOrigin ? yieldSource[r.rateOrigin] : undefined,
                     ]),
                   ])
                 }
@@ -428,7 +494,9 @@ export function Funds(
                   <tr>
                     {[
                       "日期",
-                      "七日年化 %",
+                      "展示年化 %",
+                      "年化来源",
+                      "原始年化 %",
                       "万份收益",
                       "复权值 / 指数",
                       "披露日",
@@ -446,6 +514,16 @@ export function Funds(
                     .map((r) => (
                       <tr key={r.day}>
                         <td>{r.day}</td>
+                        <td>{fmt(r.displayRate, 4)}</td>
+                        <td>
+                          {r.rateOrigin ? (
+                            <span className={"yield-" + r.rateOrigin}>
+                              {yieldSource[r.rateOrigin]}
+                            </span>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
                         <td>{fmt(r.rate, 3)}</td>
                         <td>{fmt(r.income, 4)}</td>
                         <td>{fmt(r.index, 5)}</td>

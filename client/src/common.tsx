@@ -81,6 +81,7 @@ export type Market = {
     series: Record<string, Record<string, number | [number, number]>>;
   };
   research?: import("./Research").Research;
+  fundYields?: import("./fundHistory").FundYields;
   domesticHistory?: Record<string, import("./Research").Fund>;
   asof: string;
   id: number;
@@ -299,6 +300,7 @@ export type Trace = {
   dashed?: boolean;
   bar?: boolean;
   step?: boolean;
+  notes?: string[];
 };
 export function Chart({
   labels,
@@ -337,7 +339,13 @@ export function Chart({
             backgroundColor: "#152b40",
             borderWidth: 0,
             textStyle: { color: "#fff", fontSize: 12 },
-            valueFormatter: (v: number) => fmt(v, decimals) + unit,
+            valueFormatter: (v: number, index: number) => {
+              const note =
+                lines.length === 1 ? lines[0].notes?.[index] : undefined;
+              return v == null
+                ? "—"
+                : fmt(v, decimals) + unit + (note ? " · " + note : "");
+            },
           },
       xAxis: {
         type: "category",

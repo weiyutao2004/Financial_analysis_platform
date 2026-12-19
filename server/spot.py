@@ -11,7 +11,7 @@ from typing import Literal
 import QuantLib as ql
 from pydantic import Field
 
-from . import benchmarks
+from . import benchmarks, fund_rates
 from .analytics import Input
 from .backtest import Files, imports, records
 from .onshore import CURRENCIES, domestic_history, exchange_rates
@@ -171,7 +171,7 @@ def starts(calendar, cfg, quotes):
         yield d
 
 
-def annual_lookup(product):
+def annual_lookup(product, *, dated=False):
     # A benchmark is keyed by effective day (SORA by publication day). US
     # MMF yields keep the conservative two-day lag used by the futures desk.
     rates = {
@@ -186,7 +186,8 @@ def annual_lookup(product):
         i = bisect_right(dates, start - lag * ONE) - 1
         if i < 0 or (start - dates[i]).days > limit:
             return None
-        return rates[dates[i]]
+        value = rates[dates[i]]
+        return (dates[i].isoformat(), value) if dated else value
 
     return lookup
 
@@ -229,8 +230,31 @@ def index_return(product, first, last):
     return value
 
 
-def fund_lines(calendar, local, foreign, local_return, target_return, cfg):
-    """Show reported observations separately from lagged returns."""
+def display_leg(calendar, code, product, raw, kind, alternatives):
+    """Read the first accrual's basis independently of the descriptive chart."""
+    if product and kind in fund_rates.FUND_KINDS:
+        points = fund_rates.curve(code, product, alternatives)
+    else:
+        points = {day: (value, kind) for day, value in raw.items() if value is not None}
+
+    if kind in RATE_AGES:
+        lookup = annual_lookup(product, dated=True)
+        basis = [lookup(d) for d in calendar]
+    elif kind in ("domestic", "income"):
+        income = {r["day"]: r.get("income") for r in product["rows"]}
+        basis = [
+            (key, income[key]) if income.get(key := str(d + ONE)) is not None else None
+            for d in calendar
+        ]
+    else:
+        basis = [None] * len(calendar)
+    return [points.get(str(d), (None, None)) for d in calendar], basis
+
+
+def fund_lines(
+    calendar, local, foreign, local_return, target_return, cfg, alternatives=None
+):
+    """Keep original observations, chart-only rates and settlement inputs separate."""
 
     def rates(product, fixed):
         if not product:
@@ -252,6 +276,23 @@ def fund_lines(calendar, local, foreign, local_return, target_return, cfg):
     a = rates(local, cost)
     b = rates(foreign, cfg.annual if cfg.mode == "fixed" else 0)
     annual = [[a.get(str(d)), b.get(str(d))] for d in calendar]
+    left, local_basis = display_leg(
+        calendar,
+        cfg.local,
+        local,
+        a,
+        local["kind"] if local else "loan" if cfg.funding == "loan" else cfg.local_mode,
+        alternatives,
+    )
+    right, target_basis = display_leg(
+        calendar,
+        cfg.foreign,
+        foreign,
+        b,
+        foreign["kind"] if foreign else cfg.mode,
+        alternatives,
+    )
+    display = [[x[0], y[0]] for x, y in zip(left, right, strict=True)]
     base = next(
         (
             d
@@ -268,6 +309,9 @@ def fund_lines(calendar, local, foreign, local_return, target_return, cfg):
         return None if factor is None else (factor - 1) * 100
 
     return {
+        "displayAnnual": display if any(None not in pair for pair in display) else None,
+        "sources": [[x[1], y[1]] for x, y in zip(left, right, strict=True)],
+        "basis": list(zip(local_basis, target_basis, strict=True)),
         "annual": annual
         if any(a is not None and b is not None for a, b in annual)
         else None,
@@ -495,7 +539,13 @@ def simulate(cfg, snapshot, today):
         "stats": main,
         "rows": details,
         "fundLines": fund_lines(
-            calendar, local, foreign, local_return, target_return, cfg
+            calendar,
+            local,
+            foreign,
+            local_return,
+            target_return,
+            cfg,
+            snapshot.get("research", {}).get("alternateFunds"),
         ),
         "line": [
             [d.isoformat(), quotes[d][2] if d in quotes else None] for d in calendar

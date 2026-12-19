@@ -246,7 +246,7 @@ function App() {
             ))}
           </nav>
           <span className="connection">
-            {live ? "盘中服务" : market ? "已连接" : "等待数据"}　·　v0.7.0
+            {live ? "盘中服务" : market ? "已连接" : "等待数据"}　·　v0.8.0
           </span>
         </div>
       </div>

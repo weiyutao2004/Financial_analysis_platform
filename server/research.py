@@ -11,6 +11,8 @@ from datetime import UTC, date, datetime, timedelta
 
 import httpx
 
+from .fund_rates import seven_day_fraction
+
 ARCHIVE = "https://raw.githubusercontent.com/robcarver17/pysystemtrade/a62269d27707806ba61f516791b71a9cd14cf268/data/futures/"
 FUTURES = ARCHIVE + "multiple_prices_csv/CNH.csv"
 SPOT = ARCHIVE + "fx_prices_csv/CNHUSD.csv"
@@ -106,12 +108,7 @@ def domestic(code, name, rows, today):
             date.fromisoformat(window[-1]["day"]) - date.fromisoformat(window[0]["day"])
         ).days != 6:
             continue
-        amounts = [x["income"] / 10000 for x in window]
-        implied = (
-            sum(amounts) * 365 / 7
-            if simple
-            else math.prod(1 + x for x in amounts) ** (365 / 7) - 1
-        )
+        implied = seven_day_fraction((r["income"] for r in window), simple)
         diffs.append(abs(window[-1]["rate"] / 100 - implied) * 10000)
     if not diffs or max(diffs) > 1:
         raise ValueError(f"{code} 七日年化复算缺样或偏差超过 1 bp")

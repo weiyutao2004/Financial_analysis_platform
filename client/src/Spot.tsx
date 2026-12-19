@@ -35,6 +35,7 @@ import {
   fundChoice,
   historyView,
   sourceLabel,
+  yieldCounts,
 } from "./fundHistory";
 import {
   SpotChart,
@@ -513,6 +514,8 @@ function Results({
         <SpotChart
           line={data.line}
           funds={data.fundLines}
+          localKind={data.localKind}
+          foreignKind={data.kind}
           codes={codes}
           controls={controls}
           origin={a}
@@ -885,6 +888,7 @@ export function Spot({
     const s = side(c),
       keys = options(c);
     const coverage = products[s.code]?.coverage;
+    const count = yieldCounts(m.fundYields?.[s.code]).total;
     const ref = benchmark(c);
     return (
       <>
@@ -913,7 +917,8 @@ export function Spot({
         </Select>
         {coverage && (
           <small className="fund-coverage">
-            万份收益 {coverage.income} 条 · 七日年化 {coverage.rates} 条
+            万份收益 {coverage.income} 条 · 年化展示 {count || coverage.rates}{" "}
+            天
           </small>
         )}
         {ref && s.code === "benchmark" && (
@@ -1268,9 +1273,7 @@ export function Spot({
               data={value}
               cfg={{ ...cfg, annual: foreign.rate, local_annual: local.rate }}
               controls={{
-                view:
-                  view ??
-                  (hasHistory ? historyView(value.fundLines) : "annual"),
+                view: view ?? historyView(value.fundLines),
                 changeView,
               }}
               codes={[loan ? "" : chartLabel(local, a), chartLabel(foreign, b)]}

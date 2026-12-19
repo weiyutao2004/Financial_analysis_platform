@@ -7,6 +7,7 @@ import {
   MarkLineComponent,
 } from "echarts/components";
 import { fmt, signed } from "./common";
+import { rateDifference, yieldSource } from "./fundHistory";
 
 echarts.use([
   ScatterChart,
@@ -49,17 +50,53 @@ export type WindowRow = {
   breakeven?: number;
 };
 type Pair = [number | null, number | null];
+type Basis = [string, number] | null;
+type Source = keyof typeof yieldSource | null;
 export type FundLines = {
   annual: Pair[] | null;
+  displayAnnual?: Pair[] | null;
+  sources?: [Source, Source][];
+  basis?: [Basis, Basis][];
   cumulative: Pair[];
   base: string | null;
 };
-export type View = "annual" | "cumulative" | "off";
+export type View = "annual" | "spread" | "cumulative" | "off";
 export type FundView = { view: View; changeView: (view: View) => void };
 const fundColors = ["#3269c8", "#a65ab1"];
 const fundPercent = (n: number | null | undefined, places: number) =>
   n == null ? "—" : fmt(n, places) + "%";
 type Line = [string, number | null][];
+const spreadColor = "#057d72";
+const bp = (n: number | null) => (n == null ? "—" : signed(n, 2) + " bp");
+const titleOf = {
+  annual: "年化收益率",
+  spread: "利率差",
+  cumulative: "累计收益",
+  off: "隐藏副图",
+};
+
+function sourceText(tag?: Source) {
+  return tag ? yieldSource[tag] : "缺失";
+}
+
+function basisText(
+  kind: string,
+  point: Basis | undefined,
+  rate?: number | null,
+) {
+  if (kind === "nav" || kind === "etf") return "按起止日指数计";
+  if (kind === "cash") return "现金 0%";
+  if (kind === "loan" || kind === "fixed")
+    return (kind === "loan" ? "借款" : "自定") + "单利 " + fundPercent(rate, 3);
+  if (!point) return "缺少计息数据";
+  if (kind === "domestic" || kind === "income")
+    return point[0] + " 万份收益 " + fmt(point[1], 4);
+  return (
+    point[0] +
+    (kind === "sora" ? " 公布 " : " 观测 ") +
+    fundPercent(point[1], 3)
+  );
+}
 export function outcome(r: WindowRow) {
   return r.delta == null
     ? reasons[r.status]
@@ -76,6 +113,8 @@ function hue(v?: number) {
 export function SpotChart({
   line,
   funds,
+  localKind,
+  foreignKind,
   origin,
   target,
   loan,
@@ -88,6 +127,8 @@ export function SpotChart({
 }: {
   line: Line;
   funds: FundLines;
+  localKind: string;
+  foreignKind: string;
   origin: string;
   target: string;
   loan: boolean;
@@ -99,15 +140,19 @@ export function SpotChart({
   pick: (s: string) => void;
 }) {
   const { view, changeView } = controls;
-  const mode = view === "annual" && !funds.annual ? "cumulative" : view;
+  const annual = funds.displayAnnual ?? funds.annual;
+  const mode =
+    (view === "annual" || view === "spread") && !annual ? "cumulative" : view;
+  const spread = mode === "spread";
   const visible = mode !== "off";
   const [solo, focus] = useState<number | null>(null);
-  const values = mode === "annual" ? funds.annual! : funds.cumulative;
-  const digits = mode === "annual" ? 3 : 4;
+  const values = mode === "annual" || spread ? annual! : funds.cumulative;
+  const digits = 4;
   const pair = target + "/" + origin;
   const originTitle = origin + (loan ? " 借款" : "");
   const pnl = loan ? "融资后损益" : "相对原币";
-  const point = values[line.findIndex(([d]) => d === selected.day)];
+  const selectedIndex = line.findIndex(([d]) => d === selected.day);
+  const point = values[selectedIndex];
   const zoom = useRef({ start: 0, end: 100 });
   const node = useRef<HTMLDivElement>(null);
   const instance = useRef<echarts.ECharts | null>(null);
@@ -120,22 +165,39 @@ export function SpotChart({
     const dates = line.map((v) => v[0]);
     const dateIndex = new Map(dates.map((d, i) => [d, i]));
     const axes = visible ? [0, 1, 2] : [0, 1];
-    const fundSeries = [0, 1]
-      .filter((i) => solo === null || solo === i)
-      .map((i) => ({
-        id: "fund" + i,
-        type: "line",
-        name: i === 0 ? originTitle : target,
-        xAxisIndex: 2,
-        yAxisIndex: 2,
-        showSymbol: dates.length < 15,
-        symbol: "circle",
-        symbolSize: 5,
-        connectNulls: false,
-        data: values.map((v) => v[i]),
-        lineStyle: { color: fundColors[i], width: 2 },
-        itemStyle: { color: fundColors[i] },
-      }));
+    const fundSeries = spread
+      ? [
+          {
+            id: "spread",
+            name: "利率差",
+            type: "line",
+            xAxisIndex: 2,
+            yAxisIndex: 2,
+            data: values.map(rateDifference),
+            connectNulls: false,
+            showSymbol: dates.length < 15,
+            symbol: "circle",
+            symbolSize: 5,
+            lineStyle: { color: spreadColor, width: 2 },
+            itemStyle: { color: spreadColor },
+          },
+        ]
+      : [0, 1]
+          .filter((i) => solo === null || solo === i)
+          .map((i) => ({
+            id: "fund" + i,
+            type: "line",
+            name: i === 0 ? originTitle : target,
+            xAxisIndex: 2,
+            yAxisIndex: 2,
+            showSymbol: dates.length < 15,
+            symbol: "circle",
+            symbolSize: 5,
+            connectNulls: false,
+            data: values.map((v) => v[i]),
+            lineStyle: { color: fundColors[i], width: 2 },
+            itemStyle: { color: fundColors[i] },
+          }));
     const axis = {
       type: "category",
       data: dates,
@@ -184,7 +246,8 @@ export function SpotChart({
       tooltip: {
         trigger: "axis",
         confine: true,
-        renderMode: "richText",
+        renderMode: "html",
+        transitionDuration: 0,
         backgroundColor: "#132b40",
         borderWidth: 0,
         textStyle: { color: "#fff", fontSize: 12 },
@@ -197,37 +260,81 @@ export function SpotChart({
           const info = [
             pair + "   " + fmt(line[index][1] ?? undefined, quoteDigits),
           ];
-          if (visible) {
-            const label = mode === "annual" ? "年化" : "累计";
-            if (solo !== 1)
+          if (visible && annual) {
+            [originTitle, target].forEach((currency, i) => {
+              const src = funds.sources?.[index]?.[i];
               info.push(
-                originTitle +
-                  label +
-                  "   " +
-                  fundPercent(values[index][0], digits),
+                currency +
+                  " 年化   " +
+                  fundPercent(annual[index][i], 4) +
+                  " · " +
+                  sourceText(src),
               );
-            if (solo !== 0)
-              info.push(
-                target + label + "   " + fundPercent(values[index][1], digits),
-              );
+            });
+            info.push(
+              "利率差  " +
+                target +
+                " − " +
+                origin +
+                "   " +
+                bp(rateDifference(annual[index])),
+            );
           }
-          if (!r) return [d, ...info, "非选定买入日"].join("\n");
-          return [
-            d + "   " + outcome(r),
-            ...info,
-            ...(r.delta != null
-              ? [
-                  "换回日   " + r.end + " · " + r.days + " 天",
-                  "购汇   " +
-                    fmt(r.entry, quoteDigits) +
-                    "    结汇   " +
-                    fmt(r.exit, quoteDigits),
-                  "换回 " + origin + "   " + fmt(r.final),
-                  (loan ? "应还本息   " : "原币留存   ") + fmt(r.local),
-                  pnl + "   " + signed(r.delta) + " " + origin,
+          if (mode === "cumulative") {
+            info.push(
+              "累计   " +
+                origin +
+                " " +
+                fundPercent(values[index][0], 4) +
+                "    " +
+                target +
+                " " +
+                fundPercent(values[index][1], 4),
+            );
+          }
+          if (visible && funds.basis) {
+            info.push("首日计息依据（事后）");
+            info.push(
+              origin +
+                "   " +
+                basisText(localKind, funds.basis[index][0], annual?.[index][0]),
+            );
+            info.push(
+              target +
+                "   " +
+                basisText(
+                  foreignKind,
+                  funds.basis[index][1],
+                  annual?.[index][1],
+                ),
+            );
+          }
+          // A DOM tooltip can sit above the interactive chart legend. All values
+          // remain text, including the dates and numbers from uploaded files.
+          const tooltip = document.createElement("div");
+          tooltip.style.whiteSpace = "pre";
+          tooltip.style.lineHeight = "1.65";
+          tooltip.textContent = (
+            !r
+              ? [d, ...info, "非选定买入日"]
+              : [
+                  d + "   " + outcome(r),
+                  ...info,
+                  ...(r.delta != null
+                    ? [
+                        "换回日   " + r.end + " · " + r.days + " 天",
+                        "购汇   " +
+                          fmt(r.entry, quoteDigits) +
+                          "    结汇   " +
+                          fmt(r.exit, quoteDigits),
+                        "换回 " + origin + "   " + fmt(r.final),
+                        (loan ? "应还本息   " : "原币留存   ") + fmt(r.local),
+                        pnl + "   " + signed(r.delta) + " " + origin,
+                      ]
+                    : ["计划到期   " + r.target]),
                 ]
-              : ["计划到期   " + r.target]),
-          ].join("\n");
+          ).join("\n");
+          return tooltip;
         },
       },
       dataZoom: [
@@ -298,7 +405,8 @@ export function SpotChart({
                 axisLabel: {
                   ...guide.axisLabel,
                   hideOverlap: true,
-                  formatter: (n: number) => Number(n.toPrecision(6)) + "%",
+                  formatter: (n: number) =>
+                    Number(n.toPrecision(6)) + (spread ? " bp" : "%"),
                 },
               },
             ]
@@ -364,6 +472,11 @@ export function SpotChart({
     visible,
     digits,
     values,
+    annual,
+    spread,
+    funds,
+    localKind,
+    foreignKind,
     target,
     origin,
     originTitle,
@@ -376,7 +489,7 @@ export function SpotChart({
   useEffect(() => {
     const days = selected.end ? [selected.day, selected.end] : [selected.day];
     const ids = ["price", "pnl"];
-    if (visible) ids.push(solo === 1 ? "fund1" : "fund0");
+    if (visible) ids.push(spread ? "spread" : solo === 1 ? "fund1" : "fund0");
     instance.current?.setOption({
       series: ids.map((id) => ({
         id,
@@ -406,24 +519,20 @@ export function SpotChart({
         <span>◆ 持平</span>
         <span className="muted">● 未到期或缺数</span>
         <div className="tabs fund-tabs" role="group" aria-label="基金副图">
-          {(["annual", "cumulative", "off"] as const).map((k) => (
+          {(["annual", "spread", "cumulative", "off"] as const).map((k) => (
             <button
               key={k}
               aria-pressed={mode === k}
               className={mode === k ? "selected" : ""}
-              disabled={k === "annual" && !funds.annual}
+              disabled={(k === "annual" || k === "spread") && !annual}
               title={
-                k === "annual" && !funds.annual
+                (k === "annual" || k === "spread") && !annual
                   ? "缺少可比较的年化数据"
                   : undefined
               }
               onClick={() => changeView(k)}
             >
-              {k === "annual"
-                ? "年化收益率"
-                : k === "cumulative"
-                  ? "累计收益"
-                  : "隐藏副图"}
+              {titleOf[k]}
             </button>
           ))}
         </div>
@@ -436,35 +545,39 @@ export function SpotChart({
           aria-label={
             pair +
             " 买入日盈亏、" +
-            (visible
-              ? mode === "annual"
-                ? "两币种年化收益率、"
-                : "两币种累计收益率、"
-              : "") +
+            (visible ? titleOf[mode] + "、" : "") +
             "相对收益柱状图"
           }
         />
         {visible && (
           <div className="spot-fund-key">
-            <b>{mode === "annual" ? "年化收益率" : "累计收益"}</b>
-            {[originTitle, target].map((title, i) => (
-              <button
-                key={i}
-                className="text"
-                aria-pressed={solo === null || solo === i}
-                style={{
-                  color:
-                    solo === null || solo === i ? fundColors[i] : "#8795a5",
-                }}
-                title={solo === i ? "恢复两条线" : "仅看" + title}
-                onClick={() => focus(solo === i ? null : i)}
-              >
-                <i />
-                {title}{" "}
-                {codes[i] && <span className="spot-fund-code">{codes[i]}</span>}{" "}
-                {point?.[i] == null ? "暂无" : fundPercent(point[i], digits)}
-              </button>
-            ))}
+            <b>{titleOf[mode]}</b>
+            {spread ? (
+              <span style={{ color: spreadColor }}>
+                {target} − {originTitle}　{bp(rateDifference(point))}
+              </span>
+            ) : (
+              [originTitle, target].map((title, i) => (
+                <button
+                  key={i}
+                  className="text"
+                  aria-pressed={solo === null || solo === i}
+                  style={{
+                    color:
+                      solo === null || solo === i ? fundColors[i] : "#8795a5",
+                  }}
+                  title={solo === i ? "恢复两条线" : "仅看" + title}
+                  onClick={() => focus(solo === i ? null : i)}
+                >
+                  <i />
+                  {title}{" "}
+                  {codes[i] && (
+                    <span className="spot-fund-code">{codes[i]}</span>
+                  )}{" "}
+                  {point?.[i] == null ? "暂无" : fundPercent(point[i], digits)}
+                </button>
+              ))
+            )}
             <small>选中日 {selected.day}</small>
           </div>
         )}
@@ -473,17 +586,69 @@ export function SpotChart({
         </b>
       </div>
       {visible && (
-        <p className="spot-fund-hint">
-          {mode === "annual"
-            ? "基金七日年化按观测日显示，美元货基计息用起点前 2 至 8 天内最近的观测。基准利率显示当日可用的估算年率，缺值处断线。"
-            : (funds.annual ? "" : "缺少可比较的年化数据，已显示累计收益。") +
-              (funds.base
-                ? "自 " +
-                  funds.base +
-                  " 起按各自币种计算累计收益，不含汇率变动和换汇费用。从起点累计所需的收益缺失时，该曲线中断，后续完整窗口仍可单独回测。"
-                : "没有可用于计算累计收益的共同起点。")}
-          点击图例可单看一条线，再点恢复。
-        </p>
+        <>
+          {annual && (
+            <div className="spot-rate-detail">
+              <div className="rate-row">
+                <b>{selected.day} · 展示年化</b>
+                {[originTitle, target].map((name, i) => {
+                  const tag = funds.sources?.[selectedIndex]?.[i];
+                  return (
+                    <span key={name}>
+                      {name}{" "}
+                      <strong style={{ color: fundColors[i] }}>
+                        {fundPercent(annual[selectedIndex]?.[i], 4)}
+                      </strong>
+                      <small className={"yield-" + tag}>
+                        {sourceText(tag)}
+                      </small>
+                    </span>
+                  );
+                })}
+                <span>
+                  利率差{" "}
+                  <strong>{bp(rateDifference(annual[selectedIndex]))}</strong>
+                </span>
+              </div>
+              {funds.basis && (
+                <div className="rate-row">
+                  <b>首日计息依据（事后）</b>
+                  <span>
+                    {origin}
+                    {"　"}
+                    {basisText(
+                      localKind,
+                      funds.basis[selectedIndex]?.[0],
+                      annual[selectedIndex]?.[0],
+                    )}
+                  </span>
+                  <span>
+                    {target}
+                    {"　"}
+                    {basisText(
+                      foreignKind,
+                      funds.basis[selectedIndex]?.[1],
+                      annual[selectedIndex]?.[1],
+                    )}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+          <p className="spot-fund-hint">
+            {mode === "annual" || spread
+              ? "利率差为换入币年化减原币年化。基金年化按收益归属日展示，插值会用到后续观测，仅供看图。"
+              : (annual ? "" : "缺少可比较的年化数据，已显示累计收益。") +
+                (funds.base
+                  ? "自 " +
+                    funds.base +
+                    " 起按各自币种计算累计收益，不含汇率变动和换汇费用。从起点累计所需的收益缺失时，该曲线中断，后续完整窗口仍可单独回测。"
+                  : "没有可用于计算累计收益的共同起点。")}
+            {(localKind === "rate" || foreignKind === "rate") &&
+              " 美元货基逐日使用计息起点前 2 至 8 天内最近的观测。"}
+            {!spread && " 点击图例可单看一条线，再点恢复。"}
+          </p>
+        </>
       )}
     </>
   );

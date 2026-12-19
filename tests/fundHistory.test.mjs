@@ -5,6 +5,9 @@ import {
   fundChart,
   fundChoice,
   historyView,
+  yieldCounts,
+  yieldRows,
+  rateDifference,
   sourceLabel,
 } from "../client/src/fundHistory.ts";
 import { sourceData } from "../client/src/sourceData.ts";
@@ -134,4 +137,68 @@ test("benchmarks stay separate from funds and require both a choice and coverage
     "公布日",
   ]);
   assert.equal(sourceData({}, "benchmarks", "EUR").rows.length, 0);
+});
+
+test("a display-only yield neither overwrites a reported zero nor adds income", () => {
+  const original = structuredClone(rows);
+  const extra = {
+    "2024-01-02": [0.2, "simple"],
+    "2024-01-03": [0.8, "interpolated"],
+    "2024-01-04": [1.4, "reported"],
+    "2024-01-05": [0, "reported"],
+  };
+  const display = yieldRows(rows, extra);
+  assert.deepEqual(fundChart(display, "七日年化").points, [0.2, 0.8, 1.4, 0]);
+  assert.equal(display[2].income, undefined);
+  assert.equal(display[2].rate, undefined);
+  assert.equal(display[2].rateOrigin, "interpolated");
+  assert.equal(yieldCounts(extra).interpolated, 1);
+  assert.equal(yieldCounts(extra).total, 4);
+  assert.deepEqual(fundChart(display, "万份收益").valid, [0.3, 0, 0.4, 0.5]);
+  assert.deepEqual(rows, original);
+  assert.equal(
+    yieldRows(rows, { "2024-01-05": [1, "compound"] }).at(-1).displayRate,
+    0,
+  );
+});
+
+test("long holes stay visibly broken even when the entire date is missing", () => {
+  const chart = fundChart(
+    [
+      { day: "2024-01-01", displayRate: 2 },
+      { day: "2024-01-12", displayRate: -1 },
+    ],
+    "七日年化",
+  );
+  assert.deepEqual(chart.points, [2, null, -1]);
+});
+
+test("completed yields are the default even with incomplete leading weeks", () => {
+  const lines = {
+    annual: null,
+    cumulative: [
+      [0, 0],
+      [1, 2],
+    ],
+  };
+  assert.equal(
+    historyView({
+      ...lines,
+      displayAnnual: [
+        [null, 0],
+        [0.84, 3.86],
+      ],
+    }),
+    "annual",
+  );
+  assert.equal(historyView({ ...lines, displayAnnual: null }), "cumulative");
+});
+
+test("spread in bp is target minus original even for negative and zero rates", () => {
+  assert.equal(rateDifference([0.80806347, 3.885]), 307.693653);
+  assert.equal(rateDifference([3.885, 0.80806347]), -307.693653);
+  assert.equal(rateDifference([0, -0.3]), -30);
+  assert.equal(rateDifference([0, 0]), 0);
+  assert.equal(rateDifference([null, 0]), null);
+  assert.equal(rateDifference([0, null]), null);
 });

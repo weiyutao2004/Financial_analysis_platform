@@ -35,8 +35,76 @@ export function fundChoice(
   return keys.includes(previous) ? previous : "";
 }
 
-// Long income histories can have only a handful of reported annual rates.
+export type YieldOrigin =
+  | "reported"
+  | "alternate"
+  | "compound"
+  | "simple"
+  | "interpolated";
+export type YieldSeries = Record<string, [number, YieldOrigin]>;
+export type FundYields = Record<string, YieldSeries>;
+export const yieldSource = {
+  reported: "原始观测",
+  alternate: "同日副本",
+  simple: "单利复算",
+  compound: "复利复算",
+  interpolated: "线性插值",
+  policy: "政策利率",
+  sora: "SORA",
+  cash: "现金",
+  loan: "借款",
+  fixed: "自定年率",
+};
+export type DisplayRow = FundRow & {
+  displayRate?: number;
+  rateOrigin?: YieldOrigin;
+};
+
+// Only the display rows include inferred dates. Source exports and settlement
+// continue to use the original observations, including zero and negative rates.
+export function yieldRows(rows: FundRow[], series?: YieldSeries): DisplayRow[] {
+  const entries = new Map(rows.map((row) => [row.day, row]));
+  for (const day of Object.keys(series ?? {})) {
+    if (!entries.has(day)) entries.set(day, { day });
+  }
+  return [...entries.values()]
+    .sort((a, b) => a.day.localeCompare(b.day))
+    .map((row) => {
+      const point = series?.[row.day];
+      return {
+        ...row,
+        displayRate: row.rate ?? point?.[0],
+        rateOrigin: row.rate != null ? "reported" : point?.[1],
+      };
+    });
+}
+
+export function yieldCounts(series?: YieldSeries) {
+  const counts = {
+    reported: 0,
+    alternate: 0,
+    compound: 0,
+    simple: 0,
+    interpolated: 0,
+    total: 0,
+  };
+  for (const [, origin] of Object.values(series ?? {})) {
+    counts[origin]++;
+    counts.total++;
+  }
+  return counts;
+}
+
+export function rateDifference(pair?: (number | null)[] | null) {
+  if (pair?.[0] == null || pair[1] == null) return null;
+  // Difference in basis points, target minus original currency.
+  return Math.round((pair[1] - pair[0]) * 1e8) / 1e6;
+}
+
 export function historyView(lines: FundLines) {
+  if (lines.displayAnnual !== undefined)
+    return lines.displayAnnual ? "annual" : "cumulative";
+  // Retain the old default for a server without presentation-only yields.
   const paired = (points: FundLines["cumulative"]) =>
     points.filter(([a, b]) => a != null && b != null).length;
   return !lines.annual || paired(lines.cumulative) > paired(lines.annual)
@@ -69,10 +137,10 @@ export function sourceLabel(m: Market, code: string, product: Fund) {
       : "直连";
 }
 
-export function fundChart(history: FundRow[], metric: string) {
+export function fundChart(history: DisplayRow[], metric: string) {
   const values = history.map((r) =>
     metric === "七日年化"
-      ? r.rate
+      ? (r.displayRate ?? r.rate)
       : metric === "万份收益"
         ? r.income
         : r.index != null && history[0].index
@@ -92,7 +160,7 @@ export function fundChart(history: FundRow[], metric: string) {
     const day = history[i].day;
     if (
       i > first &&
-      metric === "万份收益" &&
+      (metric === "万份收益" || metric === "七日年化") &&
       Date.parse(day) - Date.parse(history[i - 1].day) > 86400000
     ) {
       labels.push(
