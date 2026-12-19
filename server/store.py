@@ -15,6 +15,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import IntegrityError
 
+from . import paper
+
 root = Path(__file__).resolve().parents[1]
 (root / "data").mkdir(exist_ok=True)
 engine = create_engine(
@@ -34,6 +36,24 @@ books = Table(
     Column("name", String, primary_key=True),
     Column("version", Integer),
     Column("payload", JSON),
+)
+
+
+simulations = Table(
+    "simulations",
+    schema,
+    Column("id", Integer, primary_key=True),
+    Column("owner", String, nullable=False, index=True),
+    Column("kind", String, nullable=False),
+    Column("version", Integer, nullable=False),
+    Column("payload", JSON, nullable=False),
+)
+research_log = Table(
+    "research_log",
+    schema,
+    Column("id", Integer, primary_key=True),
+    Column("owner", String, nullable=False, index=True),
+    Column("payload", JSON, nullable=False),
 )
 
 
@@ -62,7 +82,19 @@ def versions():
 def save_market(data):
     with engine.begin() as conn:
         result = conn.execute(insert(snapshots).values(asof=data["asof"], payload=data))
-        return dict(data, id=result.inserted_primary_key[0])
+        saved = dict(data, id=result.inserted_primary_key[0])
+        # One transaction for the fixing and revaluation of every personal book.
+        rows = conn.execute(
+            select(simulations).where(simulations.c.kind == "paper").with_for_update()
+        ).all()
+        for row in rows:
+            paper.advance(row.payload, saved)
+            conn.execute(
+                update(simulations)
+                .where(simulations.c.id == row.id)
+                .values(payload=row.payload, version=row.version + 1)
+            )
+        return saved
 
 
 def read_book(name):

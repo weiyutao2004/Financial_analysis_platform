@@ -86,6 +86,7 @@ export function PairPicker({
 }
 type Props = { m: Market; open: (p: Pair) => void; watch: Pair[] };
 export function FxMarket({
+  analyze,
   m,
   open,
   watch,
@@ -93,6 +94,7 @@ export function FxMarket({
   pair,
   change,
 }: Props & {
+  analyze: () => void;
   toggle: (p: Pair) => void;
   pair: Pair;
   change: (p: Pair) => void;
@@ -122,6 +124,7 @@ export function FxMarket({
         title="货币对行情"
         actions={
           <div className="tools">
+            <button onClick={analyze}>AI 分析</button>
             <button aria-pressed={fav} onClick={() => toggle(pair)}>
               <Star size={15} fill={fav ? "#e2aa3a" : "none"} />
               {fav ? "已自选" : "加入自选"}

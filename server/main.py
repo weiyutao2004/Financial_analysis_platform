@@ -18,6 +18,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 from . import backtest, onshore, spot, store
 from .analytics import Bond, Book, Carry, analyze, carry, model_bonds, price
+from .lab import router as lab_router
 from .sync import sync
 
 refresh_lock = threading.Lock()
@@ -61,7 +62,10 @@ async def access(request: Request, call_next):
             )
         if (
             request.method in ("POST", "PUT")
-            and request.url.path in ("/api/book", "/api/refresh")
+            and (
+                request.url.path in ("/api/book", "/api/refresh")
+                or request.url.path.startswith("/api/lab/")
+            )
             and users[user].get("readonly")
         ):
             return JSONResponse({"detail": "此账号仅可查看"}, 403)
@@ -74,6 +78,7 @@ async def access(request: Request, call_next):
     if request.method in ("POST", "PUT") and request.headers.get("X-Bond-Desk") != "1":
         return JSONResponse({"detail": "缺少请求标识"}, 403)
     request.state.user = user
+    request.state.server_ai = not users or bool(users[user].get("server_ai"))
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
@@ -246,6 +251,8 @@ async def import_bonds(request: Request):
             422, "请检查文件、重复代码和结算日。支持 UTF-8 CSV 或 XLSX，最多 500 行"
         ) from exc
 
+
+app.include_router(lab_router)
 
 app.mount(
     "/",

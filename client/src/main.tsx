@@ -6,6 +6,7 @@ import {
   ChevronDown,
   Database,
   LayoutDashboard,
+  Bot,
   RefreshCw,
   X,
   CalendarDays,
@@ -25,6 +26,8 @@ import { Backtest } from "./Backtest";
 import "./style.css";
 
 import "./desk.css";
+import { Advisor, ModelSettings, type Launch } from "./Advisor";
+import { Trading } from "./Trading";
 
 const nav = [
   ["工作台", LayoutDashboard, ["研究工作台", "市场概览"]],
@@ -38,6 +41,7 @@ const nav = [
     ChartNoAxesCombined,
     ["收益率曲线", "信用债", "行情 K 线", "债券库", "单券定价", "组合风险"],
   ],
+  ["智能研究", Bot, ["研究助手", "个人模拟盘", "历史决策", "模型设置"]],
   ["数据中心", Database, ["数据源", "货币基金", "基准利率"]],
 ] as const;
 const labels: Record<string, string> = {
@@ -79,6 +83,9 @@ function App() {
   const [history, visit] = useState<string[]>([]);
   const [watch, setWatch] = useState<Pair[]>(saved);
   const [pair, change] = useState<Pair>(dollarEuro);
+  const [study, openStudy] = useState<
+    Launch & { id: number; snapshot: number }
+  >();
   const [creditId, openCredit] = useState(0);
   const [entry, launch] = useState<{ pair?: Pair; fund?: string; key: number }>(
     { key: 0 },
@@ -158,6 +165,10 @@ function App() {
       lock(false);
     }
   }
+  const research = (params: Launch) => {
+    openStudy({ ...params, id: (study?.id ?? 0) + 1, snapshot: market!.id });
+    go("研究助手");
+  };
   const showChart = (t: string) => {
     go(t.startsWith("SGX-") ? "离岸行情" : "行情 K 线");
     setCharts({ ...charts, [t.startsWith("SGX-") ? "futures" : "bonds"]: t });
@@ -229,7 +240,7 @@ function App() {
             ))}
           </nav>
           <span className="connection">
-            {market ? "已连接" : "等待数据"}　·　v0.5.0
+            {market ? "已连接" : "等待数据"}　·　v0.6.0
           </span>
         </div>
       </div>
@@ -309,8 +320,31 @@ function App() {
                           recent={recent}
                         />
                       )}
+                      {page === "研究助手" && (
+                        <Advisor
+                          key={study?.id}
+                          m={market}
+                          go={go}
+                          initial={
+                            study?.snapshot === market.id
+                              ? study
+                              : { pair, topic: "market" }
+                          }
+                        />
+                      )}
+                      {page === "模型设置" && <ModelSettings go={go} />}
+                      {(page === "个人模拟盘" || page === "历史决策") && (
+                        <Trading
+                          latest={() => load()}
+                          m={market}
+                          go={go}
+                          paper={page === "个人模拟盘"}
+                          initial={pair}
+                        />
+                      )}
                       {page === "货币对行情" && (
                         <FxMarket
+                          analyze={() => research({ pair, topic: "market" })}
                           m={market}
                           pair={pair}
                           change={change}
@@ -320,7 +354,12 @@ function App() {
                         />
                       )}
                       {page === "信用债" && (
-                        <Credit key={creditId} m={market} go={go} />
+                        <Credit
+                          analyze={() => research({ pair, topic: "bonds" })}
+                          key={creditId}
+                          m={market}
+                          go={go}
+                        />
                       )}
                       {page === "离岸行情" && (
                         <Candles
@@ -392,6 +431,9 @@ function App() {
                       )}
                       {page === "即期换汇" && (
                         <Spot
+                          analyze={(pair, scenario) =>
+                            research({ pair, scenario, topic: "spot" })
+                          }
                           m={market}
                           {...desk}
                           fund={entry.fund ?? ""}

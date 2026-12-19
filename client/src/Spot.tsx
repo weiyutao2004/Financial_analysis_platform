@@ -763,12 +763,16 @@ function Select({
 type FileData = { text: string; name: string };
 type Side = { code: string; rate: number };
 export function Spot({
+  analyze,
   m,
   session,
   fund,
   go,
   initial,
-}: DeskProps & { initial?: Pair }) {
+}: DeskProps & {
+  initial?: Pair;
+  analyze: (p: Pair, s: Record<string, unknown>) => void;
+}) {
   const products = fundCatalog(m, session);
   const reports = m.onshore?.reports;
   const benchmark = (c: Currency) => {
@@ -989,6 +993,14 @@ export function Spot({
           </span>
         </div>
         <div className="tools">
+          {value &&
+            !request.local_csv &&
+            !request.target_csv &&
+            source !== "csv" && (
+              <button onClick={() => analyze(pair, request)}>
+                AI 分析本次回测
+              </button>
+            )}
           <button onClick={() => reverse(yuanDollar)}>人民币换美元</button>
           <button onClick={() => reverse({ origin: "USD", target: "EUR" })}>
             美元换欧元

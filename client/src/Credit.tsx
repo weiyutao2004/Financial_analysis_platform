@@ -12,7 +12,15 @@ import {
 import { creditCell, creditHistory, grades } from "./cross";
 import { SourceActions } from "./SourceActions";
 
-export function Credit({ m, go }: { m: Market; go: (s: string) => void }) {
+export function Credit({
+  m,
+  go,
+  analyze,
+}: {
+  analyze: () => void;
+  m: Market;
+  go: (s: string) => void;
+}) {
   const [base, setBase] = useState("国债");
   const [grade, choose] = useState("AA");
   const [term, select] = useState(3);
@@ -44,6 +52,7 @@ export function Credit({ m, go }: { m: Market; go: (s: string) => void }) {
     <div className="tools">
       <span className="muted">利差基准</span>
       <Tabs options={["国债", "国开债"]} value={base} onChange={setBase} />
+      <button onClick={analyze}>AI 分析国债利差</button>
       <button onClick={() => go("数据源")}>数据来源</button>
     </div>
   );

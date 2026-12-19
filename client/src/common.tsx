@@ -364,7 +364,8 @@ export function Chart({
           color: "#718095",
           fontSize: 11,
           margin: 10,
-          formatter: (v: number) => fmt(v, unit === "%" ? 2 : 1),
+          formatter: (v: number) =>
+            v.toLocaleString("zh-CN", { maximumFractionDigits: 10 }),
         },
         splitLine: { lineStyle: { color: "#e3e9ef", type: "dashed" } },
       },

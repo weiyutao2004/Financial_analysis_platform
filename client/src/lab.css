@@ -1,0 +1,253 @@
+.lab-grid {
+  display: grid;
+  grid-template-columns: minmax(310px, 345px) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.lab-grid > * {
+  min-width: 0;
+}
+.lab-form {
+  display: grid;
+  gap: 14px;
+  font-size: 13px;
+}
+.lab-form label:not(.lab-check) {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: #526982;
+}
+.lab-form .fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.lab-form select,
+.lab-form input:not([type="checkbox"]),
+.lab-select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.lab-form .pair-picker select {
+  font-size: 12px;
+  padding: 7px 4px;
+}
+.lab-select {
+  width: auto;
+  max-width: min(345px, 78vw);
+  font-size: 13px;
+}
+.lab-form progress {
+  width: 100%;
+  height: 7px;
+  accent-color: var(--teal);
+}
+.lab-box,
+.lab-intro,
+.lab-answer {
+  padding: 14px;
+  background: #f3f8fa;
+  border-radius: 9px;
+  line-height: 1.65;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.lab-box {
+  margin-top: 12px;
+}
+.lab-form .lab-box {
+  margin: 0;
+}
+.lab-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  min-height: 28px;
+}
+.lab-box .lab-row {
+  font-variant-numeric: tabular-nums;
+}
+.lab-form small,
+.lab-row small,
+.lab-box small {
+  line-height: 1.65;
+  color: #587084;
+}
+.lab-quote {
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.6px;
+  font-variant-numeric: tabular-nums;
+}
+.lab-quote small {
+  font-size: 12px;
+  letter-spacing: 0;
+}
+.lab-intro,
+.lab-answer {
+  margin-bottom: 18px;
+  padding: 22px;
+}
+.lab-intro {
+  color: #087468;
+  background: linear-gradient(100deg, #e7f6f2, #f4f8fb);
+}
+.lab-intro h3,
+.lab-answer h3 {
+  margin: 6px 0 10px;
+  font-size: 17px;
+}
+.lab-answer > div {
+  white-space: pre-wrap;
+  font-size: 14px;
+  line-height: 1.9;
+}
+.lab-list {
+  max-height: 365px;
+  overflow-y: auto;
+  display: grid;
+  gap: 6px;
+}
+.lab-list button {
+  display: grid;
+  text-align: left;
+  justify-content: stretch;
+  gap: 5px;
+  padding: 10px;
+  min-width: 0;
+  background: #f5f8fa;
+  border-color: transparent;
+}
+.lab-list button[aria-pressed="true"] {
+  background: #e4f5f1;
+  border-color: #a8dace;
+}
+.lab-list b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  max-width: 100%;
+}
+.lab-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.lab-json {
+  background: #f8fafb;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  font-size: 12px;
+  max-height: 330px;
+  overflow: auto;
+  color: #28405b;
+}
+.lab-question {
+  width: 100%;
+  min-height: 122px;
+  resize: vertical;
+  border: 1px solid #cddbe5;
+  color: #142e41;
+  font: inherit;
+  line-height: 1.7;
+  border-radius: 8px;
+  padding: 12px;
+  margin: 12px 0;
+}
+.lab-question:focus {
+  outline: 2px solid #13948150;
+}
+.lab-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+.lab-sides button {
+  padding: 10px 4px;
+  color: white;
+  border: 0;
+  font-size: 13px;
+}
+.lab-sides button.lab-buy {
+  background: #c9493f;
+}
+.lab-sides button.lab-sell {
+  background: #008675;
+}
+.lab-why {
+  max-width: 290px;
+  white-space: normal;
+  min-width: 90px;
+  overflow-wrap: anywhere;
+  text-align: left;
+  font-size: 12px;
+}
+.lab-why summary {
+  cursor: pointer;
+  color: var(--teal);
+}
+.lab-why[open] {
+  width: 235px;
+}
+.lab-grid .panel .metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@media (max-width: 1130px) {
+  .mast nav button {
+    padding: 0 12px;
+  }
+  .mast-inner {
+    gap: 16px;
+  }
+  .lab-grid .panel .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 950px) {
+  .lab-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mast nav button {
+    padding: 0 7px;
+    font-size: 14px;
+  }
+  .mast .connection {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .mast nav button {
+    padding: 0 1px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .mast .connection {
+    display: block;
+  }
+  .mast nav {
+    overflow-x: auto;
+  }
+  .lab-form .pair-picker {
+    width: 100%;
+  }
+  .lab-intro,
+  .lab-answer {
+    padding: 14px;
+  }
+  .lab-grid .tools button {
+    white-space: normal;
+  }
+}
+
+.lab-age,
+.lab-form small.lab-age {
+  color: #975700;
+  line-height: 1.55;
+}
