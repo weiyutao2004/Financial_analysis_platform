@@ -31,6 +31,12 @@ import {
 } from "./common";
 import { type DeskProps } from "./Research";
 import {
+  fundCatalog,
+  fundChoice,
+  historyView,
+  sourceLabel,
+} from "./fundHistory";
+import {
   SpotChart,
   outcome,
   reasons,
@@ -493,7 +499,7 @@ function Results({
                   ({
                     loan: "借款单利",
                     fixed: "假设单利",
-                    cash: "现金",
+                    cash: "现金 0%",
                     rate: "七日年化滞后估算",
                     etf: "ETF 复权价",
                     nav: "总回报指数",
@@ -557,7 +563,10 @@ function Results({
         </div>
         <p>
           点击汇率点或柱子查看明细。颜色表示到期后的相对盈亏，仅用于事后分析。
-          {exclusions && "排除情况　" + exclusions + "。"}
+          {exclusions &&
+            "排除情况　" +
+              exclusions +
+              "。缺少必要收益或报价的窗口不计入胜率和均值。"}
           重叠窗口的收益不能相加。
         </p>
         {!s.count && (
@@ -758,17 +767,10 @@ export function Spot({
   go,
   initial,
 }: DeskProps & { initial?: Pair }) {
-  const products = { ...m.research?.funds, ...session.extra.funds };
+  const products = fundCatalog(m, session);
   const reports = m.onshore?.reports;
-  const options = (currency: Currency) => {
-    const keys = Object.keys(products).filter(
-      (k) => products[k].currency === currency,
-    );
-    if (currency === "CNY")
-      for (const [k, r] of Object.entries(reports ?? {}))
-        if (/^\d{6}$/.test(k) && r.count && !keys.includes(k)) keys.push(k);
-    return keys;
-  };
+  const options = (currency: Currency) =>
+    Object.keys(products).filter((k) => products[k].currency === currency);
   const selected = products[fund]?.currency as Currency | undefined;
   const def =
     initial ??
@@ -782,7 +784,7 @@ export function Spot({
   const { origin: a, target: b } = pair;
   const [sides, setSides] = useState<Partial<Record<Currency, Side>>>({});
   const [cfg, set] = useState(defaults);
-  const [view, changeView] = useState<View>("annual");
+  const [view, changeView] = useState<View>();
   const [picked, pick] = useState("");
   const [uploads, upload] = useState<Record<string, FileData>>({});
   const [quotes, setQuotes] = useState<FileData>();
@@ -791,18 +793,13 @@ export function Spot({
     const keys = options(c);
     const old = sides[c];
     const preferred = c === "USD" ? "VMFXX" : c === "CNY" ? "000198" : "";
-    const fallback = keys.includes(fund)
-      ? fund
-      : keys.includes(preferred)
-        ? preferred
-        : (keys[0] ?? "cash");
-    const code =
-      old &&
-      (keys.includes(old.code) ||
-        ["cash", "fixed"].includes(old.code) ||
-        (old.code === "file" && uploads[c]?.text))
-        ? old.code
-        : fallback;
+    const code = fundChoice(
+      keys,
+      fund,
+      preferred,
+      old?.code,
+      Boolean(uploads[c]?.text),
+    );
     return { code, rate: old?.rate ?? (c === "USD" ? 4 : 2) };
   }
   function updateSide(c: Currency, part: Partial<Side>) {
@@ -841,9 +838,17 @@ export function Spot({
     start: cfg.start || null,
     end: cfg.end || null,
   };
+  const unselected = [
+    ...(!loan && !local.code ? [a] : []),
+    ...(!foreign.code ? [b] : []),
+  ];
+  const cash = [
+    ...(!loan && local.code === "cash" ? [a] : []),
+    ...(foreign.code === "cash" ? [b] : []),
+  ];
   const { value, error } = useAnalysis<Result>(
     "spot?snapshot=" + m.id,
-    request,
+    unselected.length ? null : request,
   );
   const term = (n: number) => set({ ...cfg, term: n });
   function reverse(p: Pair) {
@@ -855,6 +860,7 @@ export function Spot({
   function funding(c: Currency, title: string) {
     const s = side(c),
       keys = options(c);
+    const coverage = products[s.code]?.coverage;
     return (
       <>
         <Select
@@ -862,6 +868,11 @@ export function Spot({
           value={s.code}
           set={(code) => updateSide(c, { code })}
         >
+          {!s.code && (
+            <option value="" disabled>
+              请选择收益方式
+            </option>
+          )}
           {keys.map((k) => (
             <option key={k} value={k}>
               {k} · {products[k]?.name ?? reports?.[k].name}
@@ -874,6 +885,11 @@ export function Spot({
           <option value="cash">{c} 现金 · 不计息</option>
           <option value="fixed">自定义年率 · 假设</option>
         </Select>
+        {coverage && (
+          <small className="fund-coverage">
+            万份收益 {coverage.income} 条 · 七日年化 {coverage.rates} 条
+          </small>
+        )}
         {!keys.length && !uploads[c]?.text && (
           <small className="missing-fund">
             {c} 暂无可用货基，可在下方导入数据。
@@ -897,7 +913,7 @@ export function Spot({
       template={c === "CNY" ? "cny-income" : c === "USD" ? "income" : "nav"}
       apply={(text, name) => {
         upload({ ...uploads, [c]: { text, name } });
-        updateSide(c, { code: text ? "file" : "cash" });
+        updateSide(c, { code: text ? "file" : "" });
       }}
     />
   );
@@ -911,23 +927,20 @@ export function Spot({
     ...(!loan && mode(local) === "fund" ? [local.code] : []),
     ...(mode(foreign) === "fund" ? [foreign.code] : []),
   ];
+  const hasHistory = activeFunds.some((code) => products[code]?.coverage);
   const vintages = activeFunds
     .map((code) => {
       const product = products[code];
-      const report = product?.source
-        ? m.research?.reports[product.source]
-        : reports?.[code];
-      const last = product?.rows.at(-1)?.day ?? report?.last;
-      return report && last
-        ? code +
-            " · " +
-            last +
-            " · " +
-            (report.state === "格式通过" &&
-            Date.parse(m.asof) - Date.parse(last) > 6 * 86400000
-              ? "已过期"
-              : report.state)
-        : "";
+      if (!product?.rows.length) return "";
+      return (
+        code +
+        " · " +
+        product.rows[0].day +
+        " 至 " +
+        product.rows.at(-1)!.day +
+        " · " +
+        sourceLabel(m, code, product)
+      );
     })
     .filter(Boolean);
   return (
@@ -950,7 +963,7 @@ export function Spot({
               set(defaults);
               setSides({});
               pick("");
-              changeView("annual");
+              changeView(undefined);
               setQuotes(undefined);
               upload({});
             }}
@@ -1156,12 +1169,21 @@ export function Spot({
           <div className="strategy-info">
             {loan ? "换回金额减原币借款本息" : "换回金额减同期原币留存终值"}
             ，计入双向成本。汇率未锁定，可能亏损。
+            {hasHistory &&
+              " 人民币货基按每日万份收益计息。缺少七日年化不影响结算，缺少万份收益会排除相关窗口。"}
+            {cash.length > 0 && <b> {cash.join("、")} 按现金 0% 计息。</b>}
             {(loan || mode(local) === "fixed" || mode(foreign) === "fixed") &&
               "自定年率为假设值。"}
             {vintages.some((v) => v.includes("已过期") || v.includes("缓存")) &&
               " 所选基金包含过期或缓存数据。"}
           </div>
-          {error ? (
+          {unselected.length ? (
+            <div role="status" className="warning">
+              暂未计算。请为 {unselected.join("、")}{" "}
+              选择基金或导入收益数据。仅做情景试算时，可手动选择「现金 ·
+              不计息」或「自定义年率」。
+            </div>
+          ) : error ? (
             <div role="alert" className="warning">
               {error}
             </div>
@@ -1170,7 +1192,12 @@ export function Spot({
               m={m}
               data={value}
               cfg={{ ...cfg, annual: foreign.rate, local_annual: local.rate }}
-              controls={{ view, changeView }}
+              controls={{
+                view:
+                  view ??
+                  (hasHistory ? historyView(value.fundLines) : "annual"),
+                changeView,
+              }}
               codes={[
                 loan
                   ? ""

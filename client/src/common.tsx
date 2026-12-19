@@ -72,6 +72,7 @@ export type Market = {
     series: Record<string, Record<string, number | [number, number]>>;
   };
   research?: import("./Research").Research;
+  domesticHistory?: Record<string, import("./Research").Fund>;
   asof: string;
   id: number;
   tenors: number[];

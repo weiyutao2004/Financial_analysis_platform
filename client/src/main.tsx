@@ -224,7 +224,7 @@ function App() {
             ))}
           </nav>
           <span className="connection">
-            {market ? "已连接" : "等待数据"}　·　v0.4.0
+            {market ? "已连接" : "等待数据"}　·　v0.4.1
           </span>
         </div>
       </div>

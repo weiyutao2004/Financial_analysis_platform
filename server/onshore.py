@@ -119,6 +119,58 @@ def history(raw, code, today):
     return values
 
 
+def domestic_history(code, funds, series):
+    """Resolve one CNY fund for both the fund page and spot calculations.
+
+    The long feed only supplies daily income. Keep the selected short feed's
+    reported rates and trading status, preferring it on overlapping dates.
+    Never alter the raw snapshot used for per-source exports.
+    """
+    product = funds.get(code)
+    if code not in MIRROR or not series.get(code):
+        return product
+    recent = product["rows"] if product else []
+    merged = {
+        d: {"day": d, "income": income}
+        for d, income in series[code].items()
+        if income is not None
+    }
+    long_count = len(merged)
+    for row in recent:
+        d = row["day"]
+        merged[d] = {
+            **merged.get(d, {}),
+            **{k: v for k, v in row.items() if v is not None},
+        }
+    rows = [merged[d] for d in sorted(merged)]
+    if not rows:
+        return product
+    return {
+        **(product or {}),
+        "name": MIRROR[code],
+        "currency": "CNY",
+        "kind": "domestic",
+        "rows": rows,
+        "coverage": {
+            "long": long_count,
+            "recent": len(recent),
+            "overlap": long_count + len(recent) - len(rows),
+            "income": sum(r.get("income") is not None for r in rows),
+            "rates": sum(r.get("rate") is not None for r in rows),
+        },
+    }
+
+
+def extended_funds(snapshot):
+    series = snapshot.get("onshore", {}).get("series", {})
+    funds = snapshot.get("research", {}).get("funds", {})
+    return {
+        code: product
+        for code in MIRROR
+        if series.get(code) and (product := domestic_history(code, funds, series))
+    }
+
+
 def refresh(previous, funds, today):
     old = previous or {}
     data = {"reports": {}, "series": {}}

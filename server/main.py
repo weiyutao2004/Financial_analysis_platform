@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
-from . import backtest, spot, store
+from . import backtest, onshore, spot, store
 from .analytics import Bond, Book, Carry, analyze, carry, model_bonds, price
 from .sync import sync
 
@@ -97,6 +97,7 @@ def market(snapshot: int | None = None):
     return dict(
         **data,
         versions=store.versions(),
+        domesticHistory=onshore.extended_funds(data),
         models=quotation(analyze, model_bonds(data), 0)["rows"],
     )
 

@@ -1,3 +1,4 @@
+import { fundChart, fundCatalog, sourceLabel } from "./fundHistory";
 import { codes } from "./cross";
 import { SourceActions } from "./SourceActions";
 import { useState } from "react";
@@ -23,7 +24,14 @@ export type FundRow = {
   buy?: string;
   sell?: string;
 };
-type Fund = {
+export type Fund = {
+  coverage?: {
+    long: number;
+    recent: number;
+    overlap: number;
+    income: number;
+    rates: number;
+  };
   source?: string;
   check?: { method: string; windows: number; max: number };
   name: string;
@@ -150,9 +158,9 @@ export function Funds(
   props: DeskProps & { startSpot: (code: string) => void },
 ) {
   const { m, session, choose, fund, go } = props;
-  const products = { ...m.research?.funds, ...session.extra.funds };
-  const [period, setPeriod] = useState("1 年");
-  const [display, setDisplay] = useState("七日年化");
+  const products = fundCatalog(m, session);
+  const [period, setPeriod] = useState("");
+  const [display, setDisplay] = useState("");
   const code = products[fund]
     ? fund
     : products.VMFXX
@@ -161,9 +169,14 @@ export function Funds(
   const f = products[code];
   const rows = f?.rows ?? [];
   const last = rows.at(-1);
+  const range = period || (f?.coverage ? "全部" : "1 年");
   const options =
     f?.kind === "domestic"
-      ? ["七日年化", "万份收益"]
+      ? f.coverage
+        ? f.coverage.rates
+          ? ["万份收益", "七日年化"]
+          : ["万份收益"]
+        : ["七日年化", "万份收益"]
       : f?.kind === "rate"
         ? ["七日年化"]
         : f?.kind === "income"
@@ -171,18 +184,12 @@ export function Funds(
           : ["累计收益"];
   const metric = options.includes(display) ? display : options[0];
   const span =
-    ({ "3 个月": 90, "1 年": 365, 全部: 100000 }[period] ?? 365) * 86400000;
+    ({ "3 个月": 90, "1 年": 365, 全部: 100000 }[range] ?? 365) * 86400000;
   const history = rows.filter(
     (v) => Date.parse(v.day) >= Date.parse(last!.day) - span,
   );
   const unit = metric === "万份收益" ? f?.currency : "%";
-  const values = history.map((x) =>
-    metric === "七日年化"
-      ? x.rate!
-      : metric === "万份收益"
-        ? x.income!
-        : (x.index! / history[0].index! - 1) * 100,
-  );
+  const { labels, points, valid } = fundChart(history, metric);
   const missing = Object.entries(m.research?.reports ?? {}).filter(
     ([k, v]) => k !== "sgx" && k !== "spot" && !v.count && !products[k],
   );
@@ -210,10 +217,7 @@ export function Funds(
             <tbody>
               {Object.entries(products).map(([k, p]) => {
                 const x = p.rows.at(-1)!;
-                const src =
-                  m.research?.reports[
-                    p.source ?? (p.kind === "rate" ? "usd" : k)
-                  ];
+                const source = sourceLabel(m, k, p);
                 return (
                   <tr
                     key={k}
@@ -229,25 +233,24 @@ export function Funds(
                     <td>{x.day}</td>
                     <td>{x.rate != null ? fmt(x.rate, 3) + "%" : "—"}</td>
                     <td>{fmt(x.income, 4)}</td>
-                    <td>{p.rows.length}</td>
+                    <td>
+                      {p.rows.length}
+                      {p.coverage && (
+                        <div>
+                          <small>七日年化 {p.coverage.rates} 条</small>
+                        </div>
+                      )}
+                    </td>
                     <td>
                       <span
                         className={
                           "tag " +
-                          (src && src.state !== "格式通过" ? "warn" : "neutral")
+                          (/缓存|已过期|不可用/.test(source)
+                            ? "warn"
+                            : "neutral")
                         }
                       >
-                        {src?.state === "格式通过"
-                          ? (Date.parse(m.asof) - Date.parse(x.day)) /
-                              86400000 >=
-                            6
-                            ? "已过期"
-                            : p.source === "cny" || p.kind === "rate"
-                              ? "公开副本"
-                              : k.startsWith("LOCAL-")
-                                ? "本地 CSV"
-                                : "直连"
-                          : (src?.state ?? "CSV")}
+                        {source}
                       </span>
                     </td>
                   </tr>
@@ -308,7 +311,7 @@ export function Funds(
                 <Tabs options={options} value={metric} onChange={setDisplay} />
                 <Tabs
                   options={["3 个月", "1 年", "全部"]}
-                  value={period}
+                  value={range}
                   onChange={setPeriod}
                 />
                 {f.currency !== "CNH" && (
@@ -335,22 +338,36 @@ export function Funds(
               </>
             }
           >
-            <div className="fund-head">
-              <strong>
-                {fmt(values.at(-1), 4)} <em>{unit}</em>
-              </strong>
-              <small>
-                {history[0].day} 至 {last.day}　区间低{" "}
-                {fmt(Math.min(...values), 4)}　区间高{" "}
-                {fmt(Math.max(...values), 4)}
-              </small>
-            </div>
-            <Chart
-              labels={history.map((r) => r.day)}
-              lines={[{ name: f.name + " · " + metric, data: values }]}
-              decimals={4}
-              unit={unit}
-            />
+            {f.coverage && (
+              <div className="source-note">
+                {f.name} · 长历史 {f.coverage.long} 条，近期 {f.coverage.recent}{" "}
+                条，重合 {f.coverage.overlap} 天。按日期去重后共 {rows.length}{" "}
+                天，含万份收益 {f.coverage.income} 条、七日年化{" "}
+                {f.coverage.rates} 条。即期回测按每日万份收益计息。
+              </div>
+            )}
+            {valid.length ? (
+              <>
+                <div className="fund-head">
+                  <strong>
+                    {fmt(valid.at(-1), 4)} <em>{unit}</em>
+                  </strong>
+                  <small>
+                    {metric} · {labels[0]} 至 {labels.at(-1)} · {valid.length}{" "}
+                    条　区间低 {fmt(Math.min(...valid), 4)}　区间高{" "}
+                    {fmt(Math.max(...valid), 4)}
+                  </small>
+                </div>
+                <Chart
+                  labels={labels}
+                  lines={[{ name: f.name + " · " + metric, data: points }]}
+                  decimals={4}
+                  unit={unit}
+                />
+              </>
+            ) : (
+              <p>所选区间没有{metric}观测，请切换指标或时间范围。</p>
+            )}
             <p>
               {f.kind === "rate"
                 ? "历史七日 SEC 年化来自 mmf-yields 公开副本，含整理与修订值。年化仅用作利率参考，回测按滞后数据估算。"
@@ -373,7 +390,7 @@ export function Funds(
             </p>
           </Panel>
           <Panel
-            title="历史明细"
+            title={"历史明细 · " + history.length + " 条（" + range + "）"}
             actions={
               <Export
                 onClick={() =>

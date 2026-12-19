@@ -306,6 +306,7 @@ main header {
   grid-column: auto;
 }
 .spot-full,
+.fund-coverage,
 .missing-fund {
   grid-column: 1/-1;
 }

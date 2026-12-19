@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  fundCatalog,
+  fundChart,
+  fundChoice,
+  historyView,
+  sourceLabel,
+} from "../client/src/fundHistory.ts";
+import { sourceData } from "../client/src/sourceData.ts";
+
+const code = "202301";
+const rows = [
+  { day: "2024-01-01", income: 0.3 },
+  { day: "2024-01-02", income: 0 },
+  { day: "2024-01-04", income: 0.4, rate: 1.4 },
+  { day: "2024-01-05", income: 0.5, rate: 0 },
+];
+const recent = {
+  source: code,
+  name: "南方现金增利货币 A",
+  currency: "CNY",
+  kind: "domestic",
+  rows: rows.slice(-2),
+};
+const full = {
+  ...recent,
+  rows,
+  coverage: { recent: 2, long: 4, overlap: 2, income: 4, rates: 2 },
+};
+const session = { extra: { funds: {} } };
+
+test("fund catalog uses merged dates while source previews keep the original rows", () => {
+  const m = {
+    research: {
+      funds: { [code]: recent },
+      reports: { [code]: { state: "格式通过" } },
+    },
+    onshore: {
+      series: {
+        [code]: Object.fromEntries(rows.map((r) => [r.day, r.income])),
+      },
+      reports: { [code]: { state: "缓存" } },
+    },
+    domesticHistory: { [code]: full },
+  };
+  assert.deepEqual(fundCatalog(m, session)[code].rows, rows);
+  assert.equal(sourceLabel(m, code, full), "长历史（缓存） + 近期");
+  assert.equal(sourceData(m, "research", code).rows.length, 2);
+  assert.equal(sourceData(m, "onshore", code).rows.length, 4);
+  assert.equal(fundCatalog({ research: m.research }, session)[code], recent);
+  assert.equal(
+    fundCatalog({ domesticHistory: m.domesticHistory }, session)[code],
+    full,
+  );
+  assert.deepEqual(
+    fundCatalog({ research: { funds: { empty: { rows: [] } } } }, session),
+    {},
+  );
+});
+
+test("chart counts distinguish gaps and explicit zero income or rates", () => {
+  const income = fundChart(rows, "万份收益");
+  assert.deepEqual(income.points, [0.3, 0, null, 0.4, 0.5]);
+  assert.equal(income.labels[2], "2024-01-03");
+  assert.equal(income.valid.length, 4);
+  const rate = fundChart(rows, "七日年化");
+  assert.deepEqual(rate.points, [1.4, 0]);
+  assert.deepEqual(rate.labels, ["2024-01-04", "2024-01-05"]);
+  assert.deepEqual(fundChart(rows.slice(0, 2), "七日年化"), {
+    valid: [],
+    labels: [],
+    points: [],
+  });
+});
+
+test("the spot subchart favors the longer comparable series for merged histories", () => {
+  const cumulative = [
+    [0, 0],
+    [0.01, 0.02],
+  ];
+  assert.equal(
+    historyView({
+      cumulative,
+      annual: [
+        [null, 2],
+        [1, 2],
+      ],
+    }),
+    "cumulative",
+  );
+  assert.equal(
+    historyView({
+      cumulative,
+      annual: [
+        [0, 2],
+        [1, 2],
+      ],
+    }),
+    "annual",
+  );
+  assert.equal(historyView({ cumulative, annual: null }), "cumulative");
+});
+
+test("no fund, removed selection and removed file never default to zero-rate cash", () => {
+  assert.equal(fundChoice([], "", ""), "");
+  assert.equal(fundChoice([code], "", "", "missing"), "");
+  assert.equal(fundChoice([code], "", "", "file", false), "");
+  assert.equal(fundChoice([code], "", "", ""), "");
+  assert.equal(fundChoice([], "", "", "file", true), "file");
+  assert.equal(fundChoice([], "", "", "cash"), "cash");
+  assert.equal(fundChoice([], "", "", "fixed"), "fixed");
+  assert.equal(fundChoice(["000198", code], code, "000198"), code);
+});

@@ -13,8 +13,8 @@ from pydantic import Field
 
 from .analytics import Input
 from .backtest import Files, imports, records
-from .onshore import CURRENCIES, exchange_rates
-from .research import MIRROR, day, number
+from .onshore import CURRENCIES, domestic_history, exchange_rates
+from .research import day, number
 
 ONE = timedelta(days=1)
 TENORS = (7, 30, 60, 90, 180, 365)
@@ -102,20 +102,11 @@ def select_fund(key, ccy, text, funds, series, today):
         if not text:
             raise ValueError("请选择基金收益文件")
         product = next(iter(imports(Files(income=text), today)["funds"].values()))
+    elif ccy == "CNY":
+        product = domestic_history(key, funds, series)
     else:
         product = funds.get(key)
-    if ccy == "CNY" and key in MIRROR and series.get(key):
-        # Use only validated history. Newer observations come from the current snapshot.
-        merged = {d: {"day": d, "income": v} for d, v in series[key].items()}
-        if product:
-            merged.update({r["day"]: r for r in product["rows"]})
-        product = {
-            "name": MIRROR[key],
-            "kind": "domestic",
-            "currency": "CNY",
-            "rows": [merged[d] for d in sorted(merged)],
-        }
-    if not product or product["currency"] != ccy:
+    if not product or product["currency"] != ccy or not product["rows"]:
         raise ValueError(f"请提供 {ccy} 货币基金数据，请检查份额币种")
     return product
 
@@ -177,6 +168,7 @@ def index_return(product, first, last):
     """Precompute wealth and missing-day counts. Never forward-fill missing fund income."""
     data = {date.fromisoformat(r["day"]): r for r in product["rows"]}
     if product["kind"] in ("etf", "nav"):
+        data = {d: r for d, r in data.items() if r.get("index") is not None}
 
         def etf_value(a, b):
             if a not in data or b not in data:
@@ -184,7 +176,7 @@ def index_return(product, first, last):
             return data[b]["index"] / data[a]["index"]
 
         return etf_value
-    dates = sorted(data)
+    dates = sorted(d for d, r in data.items() if r.get("rate") is not None)
     index = {first: 1.0}
     missing = {first: 0}
     for d in calendar_days(first + ONE, last):
@@ -198,9 +190,15 @@ def index_return(product, first, last):
                 else None
             )
         else:
-            gain = data[d]["income"] / 10000 if d in data else None
-        index[d] = index[d - ONE] * (1 + (gain or 0))
-        missing[d] = missing[d - ONE] + (gain is None)
+            income = data.get(d, {}).get("income")
+            gain = income / 10000 if income is not None else None
+        # A gap starts a new segment. A return may never cross segments.
+        if gain is None:
+            index[d] = 1.0
+            missing[d] = missing[d - ONE] + 1
+        else:
+            index[d] = index[d - ONE] * (1 + gain)
+            missing[d] = missing[d - ONE]
 
     def value(a, b):
         if missing[b] != missing[a]:
@@ -216,7 +214,9 @@ def fund_lines(calendar, local, foreign, local_return, target_return, cfg):
     def rates(product, fixed):
         if not product:
             return {str(d): fixed for d in calendar}
-        return {r["day"]: r["rate"] for r in product["rows"] if "rate" in r}
+        return {
+            r["day"]: r["rate"] for r in product["rows"] if r.get("rate") is not None
+        }
 
     cost = (
         cfg.borrow_annual
