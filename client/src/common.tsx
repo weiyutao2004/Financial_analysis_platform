@@ -62,6 +62,11 @@ export type Feed = {
   sha256?: string;
 };
 export type Market = {
+  credit?: {
+    tenors: number[];
+    reports: Record<string, Omit<Feed, "age"> & { first?: string }>;
+    series: Record<string, Record<string, number[]>>;
+  };
   onshore?: {
     reports: Record<string, Omit<Feed, "age"> & { first?: string }>;
     series: Record<string, Record<string, number | [number, number]>>;

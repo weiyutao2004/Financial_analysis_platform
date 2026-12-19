@@ -1,3 +1,4 @@
+import { CreditSources } from "./Credit";
 import { sourceCatalog } from "./sourceData";
 import { SourceActions } from "./SourceActions";
 import { OnshoreSources } from "./Spot";
@@ -525,6 +526,7 @@ export function Sources({ m }: { m: Market }) {
           日标为过期。美债为财政部平价收益率，中债为到期或即期收益率。基准曲线与汇率中间参考值均不可当作可执行报价。
         </p>
       </Panel>
+      <CreditSources m={m} />
       <OnshoreSources m={m} />
       <ResearchSources m={m} />
       <Panel title="交叉核验">

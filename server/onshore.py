@@ -1,4 +1,4 @@
-"""Onshore quotes and extended CNY fund history, isolated from USD/CNH."""
+"""H.10 reference rates, onshore quotes and extended CNY fund history, isolated from USD/CNH."""
 
 import csv
 import io
@@ -11,11 +11,26 @@ from bs4 import BeautifulSoup
 
 from .research import MIRROR, day, fetch_source, number
 
+# Each series is foreign currency units per USD. Retain the legacy CNY key.
+COUNTRIES = {
+    "CNY": ("China", 4, 12),
+    "EUR": ("Euro", 0.4, 2),
+    "GBP": ("United Kingdom", 0.3, 2),
+    "JPY": ("Japan", 50, 300),
+    "CHF": ("Switzerland", 0.3, 2),
+    "CAD": ("Canada", 0.5, 3),
+    "AUD": ("Australia", 0.5, 4),
+    "NZD": ("New Zealand", 0.5, 4),
+    "NOK": ("Norway", 3, 30),
+    "SEK": ("Sweden", 3, 30),
+    "HKD": ("Hong Kong", 6, 10),
+    "SGD": ("Singapore", 0.5, 3),
+}
+CURRENCIES = {"USD", *COUNTRIES}
+KEYS = {"h10" if c == "CNY" else c: c for c in COUNTRIES}
+H10 = "https://raw.githubusercontent.com/datasets/exchange-rates/HEAD/data/daily.csv"
 SOURCES = {
-    "h10": (
-        "USD/CNY · 美联储 H.10 副本",
-        "https://raw.githubusercontent.com/datasets/exchange-rates/HEAD/data/daily.csv",
-    ),
+    **{k: (f"USD/{c} · 美联储 H.10 副本", H10) for k, c in KEYS.items()},
     "boc": ("中国银行 · 美元现汇牌价", "https://www.boc.cn/sourcedb/whpj/"),
     **{
         k: (v + " · 长历史", f"https://fund.eastmoney.com/pingzhongdata/{k}.js")
@@ -24,22 +39,44 @@ SOURCES = {
 }
 
 
-def h10(raw, today):
-    prices = {}
+def split_h10(raw):
+    grouped = {c[0]: [] for c in COUNTRIES.values()}
     for row in csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))):
         if (
-            row["Country"] != "China"
-            or row["Date"] < "2020-01-01"
-            or not row["Exchange rate"]
+            row["Country"] in grouped
+            and row["Date"] >= "2020-01-01"
+            and row["Exchange rate"]
         ):
-            continue
-        d = row["Date"]
+            grouped[row["Country"]].append((row["Date"], row["Exchange rate"]))
+    return grouped
+
+
+def validated_rates(grouped, currency, today):
+    country, low, high = COUNTRIES[currency]
+    prices = {}
+    for d, value in grouped[country]:
         if day(d, today).weekday() >= 5 or d in prices:
             raise ValueError("日期重复或非工作日")
-        prices[d] = number(row["Exchange rate"], 4, 12)
+        prices[d] = number(value, low, high)
     if len(prices) < 1200:
         raise ValueError("长期参考汇率不足 1200 条")
     return prices
+
+
+def h10(raw, today):
+    return validated_rates(split_h10(raw), "CNY", today)
+
+
+def exchange_rates(series, origin, target):
+    def leg(currency):
+        return series.get("h10" if currency == "CNY" else currency, {})
+
+    a, b = leg(origin), leg(target)
+    if origin == "USD":
+        return {d: 1 / v for d, v in b.items()}
+    if target == "USD":
+        return a
+    return {d: v / b[d] for d, v in a.items() if d in b}
 
 
 def boc(raw, today):
@@ -90,15 +127,19 @@ def refresh(previous, funds, today):
         return fetch_source(k, SOURCES, 15_000_000)
 
     with ThreadPoolExecutor(4) as pool:
-        for k, (raw, digest, error) in zip(
-            SOURCES, pool.map(retrieve, SOURCES), strict=True
-        ):
+        keys = [k for k in SOURCES if k not in KEYS or k == "h10"]
+        batches = dict(zip(keys, pool.map(retrieve, keys), strict=True))
+        grouped = None
+        for k in SOURCES:
+            raw, digest, error = batches["h10" if k in KEYS else k]
             prior = old.get("series", {}).get(k, {})
             try:
                 if error:
                     raise ValueError(error)
-                if k == "h10":
-                    rows = h10(raw, today)
+                if k in KEYS:
+                    if grouped is None:
+                        grouped = split_h10(raw)
+                    rows = validated_rates(grouped, KEYS[k], today)
                 elif k == "boc":
                     rows = boc(raw, today)
                 else:
@@ -133,7 +174,7 @@ def refresh(previous, funds, today):
             last = max(rows, default=None)
             if error:
                 state = "缓存" if rows else "不可用"
-            elif (today - date.fromisoformat(last)).days > (12 if k == "h10" else 5):
+            elif (today - date.fromisoformat(last)).days > (12 if k in KEYS else 5):
                 state = "已过期"
             else:
                 state = "格式通过"

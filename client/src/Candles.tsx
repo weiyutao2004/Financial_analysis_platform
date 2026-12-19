@@ -19,13 +19,15 @@ import { aggregate, average, type Bar } from "./bars";
 charts.use([CandlestickChart, DataZoomComponent]);
 const periods = [5, 10, 20, 60];
 const inks = ["#527be0", "#da9632", "#9d69cf", "#68868f"];
-function PriceChart({
+export function PriceChart({
+  decimals = 4,
   bars,
   unit,
   title,
   show,
   ma,
 }: {
+  decimals?: number;
   bars: Bar[];
   unit: string;
   title: string;
@@ -53,7 +55,7 @@ function PriceChart({
           ]
         : [],
     );
-    const format = (v: number) => fmt(v, 4) + unit;
+    const format = (v: number) => fmt(v, decimals) + unit;
     const windowStart = Math.max(
       0,
       bars.length - (chart.getWidth() < 520 ? 30 : 76),
@@ -75,7 +77,7 @@ function PriceChart({
         splitLine: { lineStyle: { type: "dashed", color: "#e1e7ee" } },
         axisLabel: {
           color: "#718095",
-          formatter: (v: number) => fmt(v, unit ? 3 : 4),
+          formatter: (v: number) => fmt(v, unit ? 3 : decimals),
         },
       },
       dataZoom: [
@@ -153,7 +155,7 @@ function PriceChart({
       resize.disconnect();
       chart.dispose();
     };
-  }, [JSON.stringify([bars, show, ma, title])]);
+  }, [JSON.stringify([bars, show, ma, title, decimals])]);
   return (
     <div
       className="candle"
@@ -164,10 +166,18 @@ function PriceChart({
   );
 }
 
-export function Candles({ m, initial = "" }: { m: Market; initial?: string }) {
+export function Candles({
+  m,
+  initial = "",
+  offshore = false,
+}: {
+  m: Market;
+  initial?: string;
+  offshore?: boolean;
+}) {
   const isContract = initial.startsWith("SGX-");
   const [asset, setAsset] = useState(
-    isContract ? "期货" : initial || "中国国债",
+    isContract ? "期货" : initial || (offshore ? "离岸即期" : "中国国债"),
   );
   const [term, setTerm] = useState(10);
   const [period, setPeriod] = useState(isContract ? "日 K" : "周 K");
@@ -222,7 +232,7 @@ export function Candles({ m, initial = "" }: { m: Market; initial?: string }) {
     <>
       <div className="toolbar">
         <Tabs
-          options={[...Object.values(names), "离岸即期", "期货"]}
+          options={offshore ? ["离岸即期", "期货"] : Object.values(names)}
           value={asset}
           onChange={(v) => {
             setAsset(v);

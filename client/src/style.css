@@ -17,7 +17,6 @@
   --teal: #078775;
   --edge: #e0e6ec;
   --dim: #718095;
-  --side: 199px;
 }
 body {
   margin: 0;
@@ -73,7 +72,6 @@ header,
 .legend,
 .delta,
 .footlink,
-.side-bottom,
 .toast,
 .tabs,
 .search {
@@ -139,18 +137,6 @@ p,
 small {
   font-size: 12px;
 }
-aside {
-  position: fixed;
-  inset: 0 auto 0 0;
-  z-index: 5;
-  width: var(--side);
-  display: flex;
-  flex-direction: column;
-  padding: 0 14px;
-  background: var(--blue);
-  color: #eef7ff;
-  overflow-y: auto;
-}
 .brand {
   height: 82px;
   flex-shrink: 0;
@@ -162,70 +148,6 @@ aside {
 }
 .brand img {
   width: 33px;
-}
-nav {
-  flex: 1;
-}
-nav small {
-  display: block;
-  margin: 27px 15px 10px;
-  letter-spacing: 1.4px;
-  font-size: 11px;
-  color: #87a0b6;
-}
-nav small:first-child {
-  margin-top: 12px;
-}
-nav button {
-  width: 100%;
-  justify-content: flex-start;
-  border: 0;
-  background: transparent;
-  border-radius: 7px;
-  padding: 12px 15px;
-  margin-bottom: 5px;
-  font-size: 14px;
-  gap: 13px;
-  color: #c1cddd;
-  font-weight: 400;
-}
-nav button:hover {
-  background: #1c374a;
-}
-nav button.active {
-  color: #e5fffa;
-  background: #15504f;
-  font-weight: 600;
-}
-nav .active svg {
-  color: #65dfc4;
-}
-.alert-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 100%;
-  background: #edb869;
-  margin-left: auto;
-}
-.side-bottom {
-  margin: 30px 9px 22px;
-  padding: 18px 5px 0;
-  border-top: 1px solid #2a3d50;
-  color: #b9cbd9;
-  gap: 13px;
-  font-size: 13px;
-  line-height: 1.75;
-}
-.side-bottom svg {
-  color: #56cead;
-}
-.side-bottom small {
-  display: block;
-  color: #89a1b6;
-  font-size: 11px;
-}
-main {
-  margin-left: var(--side);
 }
 header,
 .toolbar,
@@ -661,9 +583,6 @@ details {
   gap: 14px;
   padding: 100px 0;
 }
-.hamburger {
-  display: none;
-}
 .spin {
   animation: spin 1s linear infinite;
 }
@@ -700,9 +619,6 @@ details {
   }
 }
 @media (max-width: 1090px) {
-  :root {
-    --side: 170px;
-  }
   .card strong {
     font-size: 22px;
   }
@@ -740,27 +656,6 @@ details {
   }
 }
 @media (max-width: 950px) {
-  :root {
-    --side: 0px;
-  }
-  aside {
-    display: none;
-    width: 202px;
-  }
-  aside.open {
-    display: flex;
-  }
-  .overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 4;
-    background: #10243670;
-  }
-  .hamburger {
-    display: flex;
-    border: 0;
-    padding: 4px;
-  }
   header {
     padding: 0 18px;
   }

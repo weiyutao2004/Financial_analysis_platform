@@ -475,9 +475,11 @@ export function Backtest(
               : "原档案 23:00 标记用于估值和模拟成交，缺少真实盘口与结算价。即期抽查跨源最大差 61.98 bp。"}
             {funds[selected].kind === "rate"
               ? "以每个计息日起点至少两天前的七日年化估算，非实际分红。"
-              : custom
-                ? "按披露日计入已公布收入。"
-                : "按 ETF 复权收盘估算，跨市场时间可能不同步。"}
+              : funds[selected].kind === "nav"
+                ? "按导入总回报指数计算，起止日均需有值。"
+                : custom
+                  ? "按披露日计入已公布收入。"
+                  : "按 ETF 复权收盘估算，跨市场时间可能不同步。"}
           </div>
         )}
         <details className="explain">

@@ -1,24 +1,18 @@
-import React, { useEffect, useState } from "react";
+import { Activity, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  Activity,
-  Coins,
-  Banknote,
-  ChartCandlestick,
-  History,
   ArrowLeftRight,
-  BriefcaseBusiness,
-  Calculator,
   ChartNoAxesCombined,
   ChevronDown,
   Database,
   LayoutDashboard,
-  Menu,
   RefreshCw,
-  TableProperties,
   X,
   CalendarDays,
 } from "lucide-react";
+import { Credit } from "./Credit";
+import { Workbench, FxMarket, dollarEuro, yuanDollar } from "./FxMarket";
+import { type Pair, codes, pairName } from "./cross";
 import { api, time, type Market, type Book, type Instrument } from "./common";
 import { Overview, Curves, Sources } from "./Markets";
 import { Library, Pricing, Portfolio, instrument } from "./Bonds";
@@ -29,28 +23,82 @@ import { Funds, empty } from "./Research";
 import { Backtest } from "./Backtest";
 import "./style.css";
 
+import "./desk.css";
+
 const nav = [
-  ["市场概览", LayoutDashboard],
-  ["收益率曲线", ChartNoAxesCombined],
-  ["行情 K 线", ChartCandlestick],
-  ["货币基金", Coins],
-  ["债券库", TableProperties],
-  ["单券定价", Calculator],
-  ["组合风险", BriefcaseBusiness],
-  ["外汇套息", ArrowLeftRight],
-  ["即期换汇", Banknote],
-  ["期货回测", History],
-  ["数据源", Database],
+  ["工作台", LayoutDashboard, ["研究工作台", "市场概览"]],
+  [
+    "外汇研究",
+    ArrowLeftRight,
+    ["货币对行情", "即期换汇", "外汇套息", "离岸行情", "期货回测"],
+  ],
+  [
+    "固收研究",
+    ChartNoAxesCombined,
+    ["收益率曲线", "信用债", "行情 K 线", "债券库", "单券定价", "组合风险"],
+  ],
+  ["数据中心", Database, ["数据源", "货币基金"]],
 ] as const;
+const labels: Record<string, string> = {
+  外汇套息: "远期情景",
+  即期换汇: "即期套息",
+  "行情 K 线": "利率 K 线",
+  离岸行情: "离岸 K 线",
+  研究工作台: "概览",
+  市场概览: "利率市场",
+};
+const pages = nav.flatMap((n) => [...n[2]]);
+const watchKey = "hengchuan.watch";
+function saved() {
+  try {
+    const data = JSON.parse(localStorage.getItem(watchKey) ?? "null");
+    if (Array.isArray(data))
+      return data.filter(
+        (p) =>
+          p &&
+          codes.includes(p.origin) &&
+          codes.includes(p.target) &&
+          p.origin !== p.target,
+      ) as Pair[];
+  } catch {
+    /* Storage is optional. */
+  }
+  return [
+    dollarEuro,
+    yuanDollar,
+    { origin: "JPY", target: "USD" },
+    { origin: "USD", target: "GBP" },
+  ] as Pair[];
+}
 function App() {
   const [fund, choose] = useState("");
-  const [contract, setContract] = useState("");
+  const [charts, setCharts] = useState({ bonds: "", futures: "" });
   const [session, update] = useState(empty);
-  const [active, setActive] = useState("市场概览");
-  const [menu, setMenu] = useState(false);
+  const [active, setActive] = useState("研究工作台");
+  const [history, visit] = useState<string[]>([]);
+  const [watch, setWatch] = useState<Pair[]>(saved);
+  const [pair, change] = useState<Pair>(dollarEuro);
+  const [creditId, openCredit] = useState(0);
+  const [entry, launch] = useState<{ pair?: Pair; fund?: string; key: number }>(
+    { key: 0 },
+  );
+  const group = nav.findIndex((n) => n[2].some((p) => p === active));
+  const toggle = (p: Pair) => {
+    const active = watch.some((v) => pairName(v) === pairName(p));
+    const next = active
+      ? watch.filter((v) => pairName(v) !== pairName(p))
+      : [...watch, p];
+    setWatch(next);
+    try {
+      localStorage.setItem(watchKey, JSON.stringify(next));
+    } catch {
+      notify("浏览器不支持持久存储，自选只在本次有效");
+    }
+  };
   const [market, setMarket] = useState<Market>();
   const [book, setBook] = useState<Book>({ version: 0, bonds: [] });
   const [editing, setEdit] = useState<Instrument>();
+  const [editId, startEdit] = useState(0);
   const [busy, setBusy] = useState(true);
   const [status, notify] = useState("");
   const [saving, lock] = useState(false);
@@ -86,9 +134,8 @@ function App() {
     }
   }, [status]);
   const go = (page: string) => {
-    setContract("");
     setActive(page);
-    setMenu(false);
+    visit((h) => [page, ...h.filter((x) => x !== page)]);
     window.scrollTo(0, 0);
   };
   async function save(bonds: Instrument[]) {
@@ -111,10 +158,21 @@ function App() {
     }
   }
   const showChart = (t: string) => {
-    go("行情 K 线");
-    setContract(t);
+    go(t.startsWith("SGX-") ? "离岸行情" : "行情 K 线");
+    setCharts({ ...charts, [t.startsWith("SGX-") ? "futures" : "bonds"]: t });
+  };
+  const open = (p: Pair) => {
+    launch({ pair: p, key: entry.key + 1 });
+    go("即期换汇");
+  };
+  const quote = (p: Pair) => {
+    change(p);
+    go("货币对行情");
   };
   const desk = { go, fund, choose, session, update };
+  const recent = history
+    .filter((k) => !["研究工作台", "市场概览"].includes(k))
+    .slice(0, 4);
   const problem =
     market &&
     ["cn", "cdb", "us", "zero", "fx"].some(
@@ -123,57 +181,65 @@ function App() {
         (Date.now() - Date.parse(market.reports[k].last)) / 86400000 > 6,
     );
   const edit = (b: Instrument) => {
+    startEdit((i) => i + 1);
     setEdit(b);
     go("单券定价");
   };
+  const stale =
+    market &&
+    [market.credit?.reports, market.onshore?.reports].some(
+      (reports) =>
+        reports &&
+        Object.values(reports).some(
+          (r) => r.state === "缓存" || r.state === "已过期",
+        ),
+    );
   const old = market && market.id !== market.versions[0].id;
   const props = { book, save, edit, notify };
   return (
     <>
-      {menu && <div className="overlay" onClick={() => setMenu(false)} />}
-      <aside className={menu ? "open" : ""}>
-        <div className="brand">
-          <img src="/logo.svg" alt="" />
-          衡川固收
-        </div>
-        <nav>
-          {nav.map(([title, Icon], i) => (
-            <React.Fragment key={title}>
-              {([0, 5].includes(i) || title === "数据源") && (
-                <small>
-                  {i === 0 ? "市场研究" : i === 5 ? "分析工具" : "系统"}
-                </small>
-              )}
-              <button
-                className={active === title ? "active" : ""}
-                onClick={() => go(title)}
-              >
-                <Icon size={18} strokeWidth={1.8} />
-                {title}
-                {title === "数据源" &&
-                  market &&
-                  Object.values(market.reports).some(
-                    (r) => r.state !== "已校验",
-                  ) && <span className="alert-dot" />}
-              </button>
-            </React.Fragment>
-          ))}
-        </nav>
-        <div className="side-bottom">
-          <Activity size={17} />
-          <div>
-            {market ? "服务已连接" : "等待数据"}
-            <small>研究终端 · v0.3.1</small>
+      <div className="mast">
+        <div className="mast-inner">
+          <div className="brand">
+            <img src="/logo.svg" alt="" />
+            衡川研究
           </div>
+          <nav aria-label="市场导航">
+            {nav.map(([title, Icon, items], i) => (
+              <button
+                key={title}
+                aria-pressed={i === group}
+                onClick={() =>
+                  go(
+                    i === group
+                      ? items[0]
+                      : (history.find((x) => items.some((k) => k === x)) ??
+                          items[0]),
+                  )
+                }
+              >
+                <Icon size={17} />
+                {title}
+              </button>
+            ))}
+          </nav>
+          <span className="connection">
+            {market ? "已连接" : "等待数据"}　·　v0.4.0
+          </span>
         </div>
-      </aside>
+      </div>
       <main>
         <header>
-          <div className="tools">
-            <button className="hamburger" onClick={() => setMenu(true)}>
-              <Menu size={20} />
-            </button>
-            <h1>{active}</h1>
+          <div className="subnav" role="group" aria-label="研究页面">
+            {nav[group][2].map((title) => (
+              <button
+                key={title}
+                aria-pressed={title === active}
+                onClick={() => go(title)}
+              >
+                {labels[title] ?? title}
+              </button>
+            ))}
           </div>
           <div className="tools">
             {market && (
@@ -205,64 +271,140 @@ function App() {
           </div>
         </header>
         <div className="content">
-          {market && (problem || old || market.checks.some((c) => !c.ok)) && (
-            <button className="warning" onClick={() => go("数据源")}>
-              {old ? "正在查看历史行情快照，持仓仍为当前版本。 " : ""}
-              {problem ? "部分行情过期或不可用。 " : ""}
-              {market.checks.some((c) => !c.ok) ? "交叉检查超出阈值。 " : ""}
-              查看数据源
-            </button>
-          )}
+          {market &&
+            (problem || old || market.checks.some((c) => !c.ok) || stale) && (
+              <button className="warning" onClick={() => go("数据源")}>
+                {old ? "正在查看历史行情快照，持仓仍为当前版本。 " : ""}
+                {problem || stale ? "部分行情过期、不可用或使用缓存。 " : ""}
+                {market.checks.some((c) => !c.ok) ? "交叉检查超出阈值。 " : ""}
+                查看数据源与更新状态
+              </button>
+            )}
           {market ? (
-            <div className="stack" key={market.id}>
-              {active === "市场概览" && <Overview m={market} go={go} />}
-              {active === "收益率曲线" && (
-                <Curves m={market} showChart={showChart} />
-              )}
-              {active === "债券库" && <Library m={market} {...props} />}
-              {active === "单券定价" && (
-                <Pricing
-                  m={market}
-                  book={book}
-                  save={save}
-                  bond={
-                    editing ||
-                    (market.models[3] && {
-                      ...instrument(market.models[3]),
-                      face: 1000000,
-                    })
-                  }
-                />
-              )}
-              {active === "组合风险" && <Portfolio m={market} {...props} />}
-              {active === "外汇套息" && (
-                <>
-                  <div className="toolbar">
-                    <span className="muted">美元短债 · 远期情景</span>
-                    <div className="tools">
-                      <button onClick={() => go("即期换汇")}>
-                        即期换汇回测
-                      </button>
-                      <button
-                        className="primary"
-                        onClick={() => go("期货回测")}
-                      >
-                        货币基金与期货回测
-                      </button>
+            <div key={market.id}>
+              {pages.map((page) => {
+                if (page !== active && !history.includes(page)) return null;
+                return (
+                  <Activity
+                    key={page}
+                    mode={active === page ? "visible" : "hidden"}
+                  >
+                    <div className="stack">
+                      {page === "研究工作台" && (
+                        <Workbench
+                          m={market}
+                          watch={watch}
+                          open={open}
+                          quote={quote}
+                          go={go}
+                          showAA={() => {
+                            openCredit((n) => n + 1);
+                            go("信用债");
+                          }}
+                          recent={recent}
+                        />
+                      )}
+                      {page === "货币对行情" && (
+                        <FxMarket
+                          m={market}
+                          pair={pair}
+                          change={change}
+                          watch={watch}
+                          toggle={toggle}
+                          open={open}
+                        />
+                      )}
+                      {page === "信用债" && (
+                        <Credit key={creditId} m={market} go={go} />
+                      )}
+                      {page === "离岸行情" && (
+                        <Candles
+                          m={market}
+                          key={charts.futures}
+                          offshore
+                          initial={charts.futures}
+                        />
+                      )}
+                      {page === "市场概览" && <Overview m={market} go={go} />}
+                      {page === "收益率曲线" && (
+                        <Curves m={market} showChart={showChart} />
+                      )}
+                      {page === "债券库" && <Library m={market} {...props} />}
+                      {page === "单券定价" && (
+                        <Pricing
+                          key={editId}
+                          m={market}
+                          book={book}
+                          save={save}
+                          bond={
+                            editing ||
+                            (market.models[3] && {
+                              ...instrument(market.models[3]),
+                              face: 1000000,
+                            })
+                          }
+                        />
+                      )}
+                      {page === "组合风险" && (
+                        <Portfolio m={market} {...props} />
+                      )}
+                      {page === "外汇套息" && (
+                        <>
+                          <div className="toolbar">
+                            <span className="muted">美元短债 · 远期情景</span>
+                            <div className="tools">
+                              <button onClick={() => go("即期换汇")}>
+                                即期换汇回测
+                              </button>
+                              <button
+                                className="primary"
+                                onClick={() => go("期货回测")}
+                              >
+                                货币基金与期货回测
+                              </button>
+                            </div>
+                          </div>
+                          <Carry m={market} />
+                        </>
+                      )}
+                      {page === "行情 K 线" && (
+                        <Candles
+                          m={market}
+                          key={charts.bonds}
+                          initial={charts.bonds}
+                        />
+                      )}
+                      {page === "货币基金" && (
+                        <Funds
+                          m={market}
+                          {...desk}
+                          startSpot={(code) => {
+                            launch({ fund: code, key: entry.key + 1 });
+                            go("即期换汇");
+                          }}
+                        />
+                      )}
+                      {page === "即期换汇" && (
+                        <Spot
+                          m={market}
+                          {...desk}
+                          fund={entry.fund ?? ""}
+                          key={entry.key}
+                          initial={entry.pair}
+                        />
+                      )}
+                      {page === "期货回测" && (
+                        <Backtest
+                          m={market}
+                          {...desk}
+                          showContract={showChart}
+                        />
+                      )}
+                      {page === "数据源" && <Sources m={market} />}
                     </div>
-                  </div>
-                  <Carry m={market} />
-                </>
-              )}
-              {active === "行情 K 线" && (
-                <Candles m={market} initial={contract} />
-              )}
-              {active === "货币基金" && <Funds m={market} {...desk} />}
-              {active === "即期换汇" && <Spot m={market} {...desk} />}
-              {active === "期货回测" && (
-                <Backtest m={market} {...desk} showContract={showChart} />
-              )}
-              {active === "数据源" && <Sources m={market} />}
+                  </Activity>
+                );
+              })}
             </div>
           ) : (
             <div className="empty">

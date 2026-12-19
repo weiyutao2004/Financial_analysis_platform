@@ -1,6 +1,6 @@
 import type { Market } from "./common";
 
-export type Scope = "market" | "onshore" | "research";
+export type Scope = "market" | "onshore" | "research" | "credit";
 export type Observation = [string, ...(string | number | undefined)[]];
 export type SourceData = { columns: string[]; rows: Observation[] };
 
@@ -28,18 +28,31 @@ export function sourceData(m: Market, scope: Scope, key: string): SourceData {
       Object.entries(raw ?? {}).map(([d, v]) => [d, ...v]),
     );
   }
+  if (scope === "credit") {
+    return table(
+      (m.credit?.tenors ?? []).map((t) => t + "Y（%）"),
+      Object.entries(m.credit?.series[key] ?? {}).map(([d, values]) => [
+        d,
+        ...values,
+      ]),
+    );
+  }
   if (scope === "onshore") {
     const columns =
       key === "boc"
         ? ["现汇买入价（CNY/USD）", "现汇卖出价（CNY/USD）"]
-        : key === "h10"
-          ? ["USD/CNY 参考价"]
+        : !/^\d{6}$/.test(key)
+          ? ["USD/" + (key === "h10" ? "CNY" : key) + " 参考价"]
           : ["基金代码", "万份收益（元）"];
     const entries = Object.entries(m.onshore?.series?.[key] ?? {});
     return table(
       columns,
       entries.map(([d, v]) =>
-        Array.isArray(v) ? [d, ...v] : key === "h10" ? [d, v] : [d, key, v],
+        Array.isArray(v)
+          ? [d, ...v]
+          : !/^\d{6}$/.test(key)
+            ? [d, v]
+            : [d, key, v],
       ),
     );
   }
@@ -87,6 +100,22 @@ export function sourceData(m: Market, scope: Scope, key: string): SourceData {
     ...Object.entries(research?.alternateFunds?.[key] ?? {}),
   ];
   const columns = ["基金代码", "基金名称", "币种"];
+  if (key.startsWith("LOCAL-")) {
+    const nav = products[0]?.[1].kind === "nav";
+    for (const [code, f] of products)
+      for (const row of f.rows)
+        rows.push([
+          row.day,
+          code,
+          f.name,
+          f.currency,
+          ...(nav ? [row.index] : [row.income, row.published]),
+        ]);
+    return table(
+      [...columns, ...(nav ? ["总回报指数"] : ["万份收益", "披露日"])],
+      rows,
+    );
+  }
   const hasStatus = products.some(([, f]) =>
     f.rows.some((r) => r.buy || r.sell),
   );
@@ -129,6 +158,7 @@ export function matches(rows: Observation[], text: string) {
 export function sourceCatalog(m: Market) {
   const groups = [
     ["债券与汇率", m.reports],
+    ["信用债", m.credit?.reports ?? {}],
     ["即期换汇", m.onshore?.reports ?? {}],
     ["基金与期货", m.research?.reports ?? {}],
   ] as const;

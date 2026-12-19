@@ -10,6 +10,7 @@ from datetime import date, timedelta
 from pydantic import Field
 
 from .analytics import Input
+from .onshore import CURRENCIES
 from .research import day, fund, number
 
 QUOTE_HEADER = [
@@ -63,20 +64,32 @@ def records(text, header):
 def imports(files, today):
     result = {"funds": {}, "contracts": {}}
     if files.income:
-        rows = records(files.income, INCOME_HEADER)
+        nav = (
+            files.income.lstrip("\ufeff").splitlines()[:1]
+            == ["date,fund,currency,total_return"]
+        )
+        rows = records(
+            files.income,
+            ["date", "fund", "currency", "total_return"] if nav else INCOME_HEADER,
+        )
         name = rows[0]["fund"]
         currency = rows[0]["currency"]
         if not re.fullmatch(
             r"[A-Za-z0-9][A-Za-z0-9.-]{0,24}", name
-        ) or currency not in ("USD", "CNH", "CNY"):
+        ) or currency not in CURRENCIES | {"CNH"}:
             raise ValueError("基金代码或币种不识别")
         if any(r["fund"] != name or r["currency"] != currency for r in rows):
             raise ValueError("每份文件限一只基金及单一币种")
         result["funds"]["FILE-" + name] = fund(
             name,
             currency,
-            "income",
+            "nav" if nav else "income",
             [
+                {"day": r["date"], "index": number(r["total_return"], 0.0001, 1e8)}
+                for r in rows
+            ]
+            if nav
+            else [
                 {
                     "day": r["date"],
                     "income": number(r["per10k"], -50, 100),
@@ -171,14 +184,14 @@ def fund_path(product, dates):
                 factor *= 1 + events[cursor][1] / 10000
                 cursor += 1
             pending = (d - start).days - cursor
-        elif kind == "etf":
+        elif kind in ("etf", "nav"):
             i = bisect_right(days, d) - 1
             if (
                 i < 0
                 or (d - days[i]).days > 5
                 or (d in (start, dates[-1]) and d != days[i])
             ):
-                raise ValueError("ETF 买卖日无成交数据或中间缺口过长")
+                raise ValueError("基金买卖日无复权值或中间缺口过长")
             factor = rows[days[i]]["index"] / rows[start]["index"]
             asof = days[i].isoformat()
         else:

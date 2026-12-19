@@ -1,9 +1,10 @@
-"""Compare fixed-term CNY cash investments over rolling, potentially overlapping periods."""
+"""Compare fixed-term cross-currency investments over rolling, potentially overlapping periods."""
 
 from bisect import bisect_right
 from collections import Counter
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from math import floor, log10
 from statistics import mean, median
 from typing import Literal
 
@@ -12,6 +13,7 @@ from pydantic import Field
 
 from .analytics import Input
 from .backtest import Files, imports, records
+from .onshore import CURRENCIES, exchange_rates
 from .research import MIRROR, day, number
 
 ONE = timedelta(days=1)
@@ -19,6 +21,13 @@ TENORS = (7, 30, 60, 90, 180, 365)
 
 
 class Settings(Input):
+    origin: str = Field(default="CNY", max_length=3)
+    target: str = Field(default="USD", max_length=3)
+    funding: Literal["own", "loan"] = "own"
+    allocation: float = Field(default=100, gt=0, le=100)
+    local_mode: Literal["fund", "cash", "fixed"] = "fund"
+    local_annual: float = Field(default=0, ge=-5, le=50)
+    borrow_annual: float = Field(default=4.5, ge=-5, le=50)
     principal: float = Field(default=100000, ge=1, le=1e10)
     term: int = Field(default=30, ge=1, le=3650, strict=True)
     start: date | None = None
@@ -34,10 +43,13 @@ class Settings(Input):
     source: Literal["h10", "boc", "csv"] = "h10"
     quotes: str = Field(default="", max_length=250000)
     local_csv: str = Field(default="", max_length=250000)
+    target_csv: str = Field(default="", max_length=250000)
     usd_csv: str = Field(default="", max_length=250000)
 
 
-def imported_prices(text, today):
+def imported_prices(text, today, origin="CNY", target="USD"):
+    # The old USD/CNY template remains valid. Prices are always per unit of target.
+    low, high = (4, 12) if (origin, target) == ("CNY", "USD") else (0.0001, 10000)
     # Reference files model a spread. Bank quotes already include it.
     reference = text.lstrip("\ufeff").splitlines()[:1] == ["date,reference"]
     rows = records(text, ["date", "reference"] if reference else ["date", "bid", "ask"])
@@ -48,9 +60,9 @@ def imported_prices(text, today):
         if d in result:
             raise ValueError("汇率文件有重复日期")
         if reference:
-            result[d] = number(row["reference"], 4, 12)
+            result[d] = number(row["reference"], low, high)
         else:
-            bid, ask = number(row["bid"], 4, 12), number(row["ask"], 4, 12)
+            bid, ask = number(row["bid"], low, high), number(row["ask"], low, high)
             if bid > ask or ask / bid > 1.1:
                 raise ValueError("银行买入价须不高于卖出价，且价差不能超过 10%")
             result[d] = [bid, ask]
@@ -60,11 +72,20 @@ def imported_prices(text, today):
 def prices(cfg, series, today):
     ref = cfg.source == "h10"
     if cfg.source == "csv":
-        raw, ref = imported_prices(cfg.quotes, today)
+        raw, ref = imported_prices(cfg.quotes, today, cfg.origin, cfg.target)
+    elif ref:
+        raw = exchange_rates(series, cfg.origin, cfg.target)
+    elif (cfg.origin, cfg.target) != ("CNY", "USD"):
+        raise ValueError("中行现汇仅适用于 CNY 换 USD")
     else:
         raw = series.get(cfg.source, {})
     if len(raw) < 2:
-        raise ValueError("当前快照的在岸报价不足，请刷新数据、切换参考价或导入 CSV")
+        label = (
+            "在岸"
+            if (cfg.origin, cfg.target) == ("CNY", "USD")
+            else f"{cfg.target}/{cfg.origin} 同日"
+        )
+        raise ValueError(f"当前快照的{label}报价不足，请刷新数据、切换参考价或导入 CSV")
     result = {}
     for d, x in raw.items():
         if ref:
@@ -95,19 +116,41 @@ def select_fund(key, ccy, text, funds, series, today):
             "rows": [merged[d] for d in sorted(merged)],
         }
     if not product or product["currency"] != ccy:
-        raise ValueError(f"请提供 {ccy} 货币基金数据，不能混用在岸与离岸人民币")
+        raise ValueError(f"请提供 {ccy} 货币基金数据，请检查份额币种")
     return product
 
 
-def trading_day(d, china, us):
-    q = ql.Date(d.day, d.month, d.year)
-    return china.isBusinessDay(q) and (us is None or us.isBusinessDay(q))
+CALENDARS = {
+    "USD": lambda: ql.UnitedStates(ql.UnitedStates.FederalReserve),
+    "CNY": ql.China,
+    "EUR": ql.TARGET,
+    "GBP": ql.UnitedKingdom,
+    "JPY": ql.Japan,
+    "CHF": ql.Switzerland,
+    "CAD": ql.Canada,
+    "AUD": ql.Australia,
+    "NZD": ql.NewZealand,
+    "NOK": ql.Norway,
+    "SEK": ql.Sweden,
+    "HKD": ql.HongKong,
+    "SGD": ql.Singapore,
+}
 
 
-def eligible_days(first, last, us_holidays):
-    china = ql.China(ql.China.SSE)
-    us = ql.UnitedStates(ql.UnitedStates.FederalReserve) if us_holidays else None
-    return [d for d in calendar_days(first, last) if trading_day(d, china, us)]
+def eligible_days(first, last, cfg):
+    currencies = {cfg.origin, cfg.target}
+    if cfg.source == "h10":
+        currencies.add("USD")
+    elif currencies == {"CNY", "USD"}:
+        # Preserve the onshore-bank calendar for actual bank quotes.
+        currencies.remove("USD")
+    calendars = [CALENDARS[c]() for c in currencies]
+    result = []
+    for d in calendar_days(first, last):
+        q = ql.Date(d.day, d.month, d.year)
+        if all(cal.isBusinessDay(q) for cal in calendars):
+            result.append(d)
+    return result
 
 
 def calendar_days(first, last):
@@ -133,7 +176,7 @@ def starts(calendar, cfg, quotes):
 def index_return(product, first, last):
     """Precompute wealth and missing-day counts. Never forward-fill missing fund income."""
     data = {date.fromisoformat(r["day"]): r for r in product["rows"]}
-    if product["kind"] == "etf":
+    if product["kind"] in ("etf", "nav"):
 
         def etf_value(a, b):
             if a not in data or b not in data:
@@ -167,22 +210,32 @@ def index_return(product, first, last):
     return value
 
 
-def fund_lines(calendar, local, foreign, local_return, usd_return, cfg):
-    """Same-day observations for context, and native-currency returns using the backtest rules."""
+def fund_lines(calendar, local, foreign, local_return, target_return, cfg):
+    """Show reported observations separately from lagged returns."""
 
-    def rates(product):
+    def rates(product, fixed):
+        if not product:
+            return {str(d): fixed for d in calendar}
         return {r["day"]: r["rate"] for r in product["rows"] if "rate" in r}
 
-    cny = rates(local)
-    usd = rates(foreign) if foreign else {}
-    fixed = cfg.annual if cfg.mode == "fixed" else 0
-    annual = [
-        [cny.get(d.isoformat()), usd.get(d.isoformat()) if foreign else fixed]
-        for d in calendar
-    ]
-
-    # Start both curves on the same date, including for ETFs missing a close.
-    base = next((d for d in calendar if usd_return(d, d) is not None), None)
+    cost = (
+        cfg.borrow_annual
+        if cfg.funding == "loan"
+        else cfg.local_annual
+        if cfg.local_mode == "fixed"
+        else 0
+    )
+    a = rates(local, cost)
+    b = rates(foreign, cfg.annual if cfg.mode == "fixed" else 0)
+    annual = [[a.get(str(d)), b.get(str(d))] for d in calendar]
+    base = next(
+        (
+            d
+            for d in calendar
+            if local_return(d, d) is not None and target_return(d, d) is not None
+        ),
+        None,
+    )
 
     def cumulative(fn, d):
         if base is None or d < base:
@@ -196,7 +249,8 @@ def fund_lines(calendar, local, foreign, local_return, usd_return, cfg):
         else None,
         "base": base.isoformat() if base else None,
         "cumulative": [
-            [cumulative(local_return, d), cumulative(usd_return, d)] for d in calendar
+            [cumulative(local_return, d), cumulative(target_return, d)]
+            for d in calendar
         ],
     }
 
@@ -208,13 +262,13 @@ def money(x):
 def settle(cfg, entry, exit_quote, local_factor, foreign_factor):
     _, ask, mid0 = entry
     bid, _, mid1 = exit_quote
-    usd = (cfg.principal - cfg.fee) / ask
-    end_usd = usd * foreign_factor
+    acquired = (cfg.principal - cfg.fee) / ask
+    matured = acquired * foreign_factor
     local = money(cfg.principal * local_factor)
-    final = money(end_usd * bid - cfg.fee)
+    final = money(matured * bid - cfg.fee)
     delta = money(final - local)
     fx = cfg.principal * (mid1 / mid0 - 1)
-    cost = cfg.principal + fx - (usd * bid - cfg.fee)
+    cost = cfg.principal + fx - (acquired * bid - cfg.fee)
     return {
         "entry": ask,
         "exit": bid,
@@ -223,12 +277,14 @@ def settle(cfg, entry, exit_quote, local_factor, foreign_factor):
         "profit": money(final - cfg.principal),
         "delta": delta,
         "pct": 100 * delta / cfg.principal,
-        "usd": usd,
-        "endUsd": end_usd,
+        "acquired": acquired,
+        "matured": matured,
+        # Legacy response names for USD/CNY clients.
+        **({"usd": acquired, "endUsd": matured} if cfg.target == "USD" else {}),
         "fx": money(fx),
         "cost": money(cost),
-        "income": money((end_usd - usd) * bid),
-        "breakeven": (local + cfg.fee) / end_usd,
+        "income": money((matured - acquired) * bid),
+        "breakeven": (local + cfg.fee) / matured,
     }
 
 
@@ -256,6 +312,20 @@ def statistics(rows):
 
 
 def simulate(cfg, snapshot, today):
+    if (
+        cfg.origin not in CURRENCIES
+        or cfg.target not in CURRENCIES
+        or cfg.origin == cfg.target
+    ):
+        raise ValueError("请选择两个不同的受支持币种，CNH 仅用于离岸研究")
+    if cfg.usd_csv and (cfg.target != "USD" or cfg.target_csv):
+        raise ValueError("旧美元文件仅适用于 USD 且不能重复导入")
+    principal = (
+        money(cfg.principal * cfg.allocation / 100)
+        if cfg.allocation < 100
+        else cfg.principal
+    )
+    cfg = cfg.model_copy(update={"principal": principal})
     if cfg.fee * 2 >= cfg.principal:
         raise ValueError("双向固定手续费须小于投入本金")
     if cfg.start and cfg.end and cfg.start > cfg.end:
@@ -263,39 +333,55 @@ def simulate(cfg, snapshot, today):
     series = snapshot.get("onshore", {}).get("series", {})
     funds = snapshot.get("research", {}).get("funds", {})
     quotes, ref = prices(cfg, series, today)
-    local = select_fund(cfg.local, "CNY", cfg.local_csv, funds, series, today)
-    first = max(min(quotes), date.fromisoformat(local["rows"][0]["day"]))
-    last = min(max(quotes), date.fromisoformat(local["rows"][-1]["day"]), today)
-    foreign = None
-    if cfg.mode == "fund":
-        foreign = select_fund(cfg.foreign, "USD", cfg.usd_csv, funds, series, today)
-        rates = foreign["kind"] == "rate"
+    loan = cfg.funding == "loan"
+    local = (
+        select_fund(cfg.local, cfg.origin, cfg.local_csv, funds, series, today)
+        if not loan and cfg.local_mode == "fund"
+        else None
+    )
+    foreign = (
+        select_fund(
+            cfg.foreign, cfg.target, cfg.target_csv or cfg.usd_csv, funds, series, today
+        )
+        if cfg.mode == "fund"
+        else None
+    )
+    first, last = min(quotes), min(max(quotes), today)
+    for product in (local, foreign):
+        if not product:
+            continue
+        rate = product["kind"] == "rate"
         first = max(
             first,
-            date.fromisoformat(foreign["rows"][0]["day"])
-            + (2 * ONE if rates else timedelta(0)),
+            date.fromisoformat(product["rows"][0]["day"]) + (2 if rate else 0) * ONE,
         )
         last = min(
             last,
-            date.fromisoformat(foreign["rows"][-1]["day"])
-            + (9 * ONE if rates else timedelta(0)),
+            date.fromisoformat(product["rows"][-1]["day"]) + (9 if rate else 0) * ONE,
         )
     if first >= last:
         raise ValueError("汇率与所选基金没有足够的共同日期")
     if (last - first).days > 12000 or first.year < 1902 or last.year > 2198:
         raise ValueError("请将共同历史限制在 12000 天以内")
-    calendar = eligible_days(first, last, cfg.source == "h10")
+    calendar = eligible_days(first, last, cfg)
     selected = list(starts(calendar, cfg, quotes))
     if not selected:
         raise ValueError("所选买入日期没有共同交易日")
-    local_return = index_return(local, first, last)
-    if foreign:
-        usd_return = index_return(foreign, first, last)
-    else:
-        rate = cfg.annual if cfg.mode == "fixed" else 0
 
-        def usd_return(a, b):
-            return 1 + rate * (b - a).days / 36500
+    def growth(product, annual):
+        if product:
+            return index_return(product, first, last)
+        return lambda a, b: 1 + annual * (b - a).days / 36500
+
+    local_interest = (
+        cfg.borrow_annual
+        if loan
+        else cfg.local_annual
+        if cfg.local_mode == "fixed"
+        else 0
+    )
+    local_return = growth(local, local_interest)
+    target_return = growth(foreign, cfg.annual if cfg.mode == "fixed" else 0)
 
     def measure(start, term):
         target = start + term * ONE
@@ -316,14 +402,26 @@ def simulate(cfg, snapshot, today):
         if end not in quotes:
             return row | {"status": "missingExit"}
         a = local_return(start, end)
-        b = usd_return(start, end)
+        b = target_return(start, end)
         if a is None or b is None:
-            return row | {"status": "missingLocal" if a is None else "missingUsd"}
+            return row | {
+                "status": "missingLocal"
+                if a is None
+                else "missingUsd"
+                if cfg.target == "USD"
+                else "missingTarget"
+            }
         return row | {"status": "ok"} | settle(cfg, quotes[start], quotes[end], a, b)
 
-    # Fixed 0.05 CNY buckets use the acquisition price, not the future P&L.
+    # Preserve USD/CNY buckets and scale all other axes to the quotation unit.
+    step = (
+        0.05
+        if (cfg.origin, cfg.target) == ("CNY", "USD")
+        else 10 ** (floor(log10(median(v[1] for v in quotes.values()))) - 2)
+    )
+
     def group(ask):
-        return int(round(ask, 9) * 100 + 1e-7) // 5
+        return floor(ask / step + 1e-8)
 
     buckets = sorted({group(quotes[d][1]) for d in selected if d in quotes})
 
@@ -352,17 +450,26 @@ def simulate(cfg, snapshot, today):
         "first": first.isoformat(),
         "last": last.isoformat(),
         "reference": ref,
-        "localName": local["name"],
+        "origin": cfg.origin,
+        "target": cfg.target,
+        "funding": cfg.funding,
+        "invested": cfg.principal,
+        "localKind": "loan" if loan else local["kind"] if local else cfg.local_mode,
+        "localName": local["name"]
+        if local
+        else cfg.origin
+        + (" 借款" if loan else " 定息" if cfg.local_mode == "fixed" else " 现金"),
         "foreignName": foreign["name"] if foreign else None,
         "kind": foreign["kind"] if foreign else cfg.mode,
         "stats": main,
         "rows": details,
         "fundLines": fund_lines(
-            calendar, local, foreign, local_return, usd_return, cfg
+            calendar, local, foreign, local_return, target_return, cfg
         ),
         "line": [
             [d.isoformat(), quotes[d][2] if d in quotes else None] for d in calendar
         ],
         "terms": comparisons,
-        "buckets": [k / 20 for k in buckets],
+        "step": step,
+        "buckets": [round(k * step, 10) for k in buckets],
     }

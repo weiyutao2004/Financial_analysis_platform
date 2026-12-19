@@ -23,8 +23,9 @@ export const reasons: Record<string, string> = {
   closed: "到期休市",
   missingEntry: "缺购汇价",
   missingExit: "缺结汇价",
-  missingLocal: "国内收益缺失",
-  missingUsd: "美元收益缺失",
+  missingLocal: "原币收益缺失",
+  missingUsd: "换入币收益缺失",
+  missingTarget: "换入币收益缺失",
 };
 export type WindowRow = {
   day: string;
@@ -40,8 +41,8 @@ export type WindowRow = {
   profit?: number;
   delta?: number;
   pct?: number;
-  usd?: number;
-  endUsd?: number;
+  acquired?: number;
+  matured?: number;
   fx?: number;
   cost?: number;
   income?: number;
@@ -75,7 +76,10 @@ function hue(v?: number) {
 export function SpotChart({
   line,
   funds,
-  kind,
+  origin,
+  target,
+  loan,
+  quoteDigits,
   codes,
   controls,
   rows,
@@ -84,7 +88,10 @@ export function SpotChart({
 }: {
   line: Line;
   funds: FundLines;
-  kind: string;
+  origin: string;
+  target: string;
+  loan: boolean;
+  quoteDigits: number;
   codes: [string, string];
   controls: FundView;
   rows: WindowRow[];
@@ -97,8 +104,9 @@ export function SpotChart({
   const [solo, focus] = useState<number | null>(null);
   const values = mode === "annual" ? funds.annual! : funds.cumulative;
   const digits = mode === "annual" ? 3 : 4;
-  const usdTitle =
-    kind === "cash" ? "美元现金" : kind === "fixed" ? "美元定息" : "美元";
+  const pair = target + "/" + origin;
+  const originTitle = origin + (loan ? " 借款" : "");
+  const pnl = loan ? "融资后损益" : "相对原币";
   const point = values[line.findIndex(([d]) => d === selected.day)];
   const zoom = useRef({ start: 0, end: 100 });
   const node = useRef<HTMLDivElement>(null);
@@ -117,7 +125,7 @@ export function SpotChart({
       .map((i) => ({
         id: "fund" + i,
         type: "line",
-        name: i === 0 ? "人民币" : usdTitle,
+        name: i === 0 ? originTitle : target,
         xAxisIndex: 2,
         yAxisIndex: 2,
         showSymbol: dates.length < 15,
@@ -186,22 +194,21 @@ export function SpotChart({
             r = byDate.get(d);
           const index = dateIndex.get(d);
           if (index === undefined) return "";
-          const info = ["USD/CNY   " + fmt(line[index][1] ?? undefined, 5)];
+          const info = [
+            pair + "   " + fmt(line[index][1] ?? undefined, quoteDigits),
+          ];
           if (visible) {
             const label = mode === "annual" ? "年化" : "累计";
             if (solo !== 1)
               info.push(
-                "人民币" +
+                originTitle +
                   label +
                   "   " +
                   fundPercent(values[index][0], digits),
               );
             if (solo !== 0)
               info.push(
-                usdTitle +
-                  label +
-                  "   " +
-                  fundPercent(values[index][1], digits),
+                target + label + "   " + fundPercent(values[index][1], digits),
               );
           }
           if (!r) return [d, ...info, "非选定买入日"].join("\n");
@@ -211,10 +218,13 @@ export function SpotChart({
             ...(r.delta != null
               ? [
                   "换回日   " + r.end + " · " + r.days + " 天",
-                  "购汇   " + fmt(r.entry, 5) + "    结汇   " + fmt(r.exit, 5),
-                  "换回人民币   " + fmt(r.final),
-                  "国内货基   " + fmt(r.local),
-                  "相对货基   " + signed(r.delta) + " 元",
+                  "购汇   " +
+                    fmt(r.entry, quoteDigits) +
+                    "    结汇   " +
+                    fmt(r.exit, quoteDigits),
+                  "换回 " + origin + "   " + fmt(r.final),
+                  (loan ? "应还本息   " : "原币留存   ") + fmt(r.local),
+                  pnl + "   " + signed(r.delta) + " " + origin,
                 ]
               : ["计划到期   " + r.target]),
           ].join("\n");
@@ -263,7 +273,7 @@ export function SpotChart({
           splitNumber: 4,
           axisLabel: {
             ...guide.axisLabel,
-            formatter: (v: number) => fmt(v, 4),
+            formatter: (v: number) => fmt(v, quoteDigits),
           },
         },
         {
@@ -298,7 +308,7 @@ export function SpotChart({
         {
           id: "price",
           type: "line",
-          name: "USD/CNY",
+          name: pair,
           data: line.map((v) => v[1]),
           showSymbol: false,
           lineStyle: { color: "#64849f", width: 1.6 },
@@ -346,7 +356,23 @@ export function SpotChart({
       chart.dispose();
       instance.current = null;
     };
-  }, [line, rows, pick, mode, visible, digits, values, usdTitle, solo]);
+  }, [
+    line,
+    rows,
+    pick,
+    mode,
+    visible,
+    digits,
+    values,
+    target,
+    origin,
+    originTitle,
+    pair,
+    pnl,
+    loan,
+    quoteDigits,
+    solo,
+  ]);
   useEffect(() => {
     const days = selected.end ? [selected.day, selected.end] : [selected.day];
     const ids = ["price", "pnl"];
@@ -374,7 +400,7 @@ export function SpotChart({
   return (
     <>
       <div className="spot-legend">
-        <b>USD/CNY</b>
+        <b>{pair}</b>
         <span style={{ color: green }}>● 跑赢</span>
         <span style={{ color: red }}>▼ 跑输</span>
         <span>◆ 持平</span>
@@ -408,7 +434,8 @@ export function SpotChart({
           className="spot-plot"
           role="img"
           aria-label={
-            "USD/CNY 买入日盈亏、" +
+            pair +
+            " 买入日盈亏、" +
             (visible
               ? mode === "annual"
                 ? "两币种年化收益率、"
@@ -420,7 +447,7 @@ export function SpotChart({
         {visible && (
           <div className="spot-fund-key">
             <b>{mode === "annual" ? "年化收益率" : "累计收益"}</b>
-            {["人民币", usdTitle].map((title, i) => (
+            {[originTitle, target].map((title, i) => (
               <button
                 key={i}
                 className="text"
@@ -433,25 +460,22 @@ export function SpotChart({
                 onClick={() => focus(solo === i ? null : i)}
               >
                 <i />
-                {title}
-                {codes[i] && <span className="spot-fund-code">{codes[i]}</span>}
+                {title}{" "}
+                {codes[i] && <span className="spot-fund-code">{codes[i]}</span>}{" "}
                 {point?.[i] == null ? "暂无" : fundPercent(point[i], digits)}
               </button>
             ))}
             <small>选中日 {selected.day}</small>
           </div>
         )}
-        <b className="spot-pnl-label">相对国内货基（元）</b>
+        <b className="spot-pnl-label">
+          {pnl}（{origin}）
+        </b>
       </div>
       {visible && (
         <p className="spot-fund-hint">
           {mode === "annual"
-            ? "按观测日显示七日年化，缺失处断线。" +
-              (kind === "rate"
-                ? "美元回测仍使用至少滞后两天的年化数据。"
-                : kind === "fixed"
-                  ? "美元端显示自定年利率。"
-                  : "美元现金不计息。")
+            ? "展示观测日的七日年化或设定的年率，缺值处断线。历史七日年化用于计息时至少滞后两天，现金按零利率处理。"
             : (funds.annual ? "" : "缺少可比较的年化数据，已显示累计收益。") +
               (funds.base
                 ? "自 " +

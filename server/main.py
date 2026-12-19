@@ -32,7 +32,7 @@ async def lifespan(app):
     store.engine.dispose()
 
 
-app = FastAPI(title="衡川固收", lifespan=lifespan)
+app = FastAPI(title="衡川研究", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1500)
 
 

@@ -1,3 +1,4 @@
+import { codes } from "./cross";
 import { SourceActions } from "./SourceActions";
 import { useState } from "react";
 import { Upload, Trash2, ArrowRight, FileDown } from "lucide-react";
@@ -27,7 +28,7 @@ type Fund = {
   check?: { method: string; windows: number; max: number };
   name: string;
   currency: string;
-  kind: "rate" | "income" | "domestic" | "etf";
+  kind: "rate" | "income" | "domestic" | "etf" | "nav";
   rows: FundRow[];
 };
 export type QuoteRow = {
@@ -72,6 +73,7 @@ export const kinds = {
   rate: "七日年化估算",
   income: "万份收益",
   domestic: "境内货基",
+  nav: "总回报指数",
   etf: "ETF 复权收盘",
 };
 
@@ -144,7 +146,9 @@ export function Uploads({
   );
 }
 
-export function Funds(props: DeskProps) {
+export function Funds(
+  props: DeskProps & { startSpot: (code: string) => void },
+) {
   const { m, session, choose, fund, go } = props;
   const products = { ...m.research?.funds, ...session.extra.funds };
   const [period, setPeriod] = useState("1 年");
@@ -240,7 +244,9 @@ export function Funds(props: DeskProps) {
                             ? "已过期"
                             : p.source === "cny" || p.kind === "rate"
                               ? "公开副本"
-                              : "直连"
+                              : k.startsWith("LOCAL-")
+                                ? "本地 CSV"
+                                : "直连"
                           : (src?.state ?? "CSV")}
                       </span>
                     </td>
@@ -250,6 +256,28 @@ export function Funds(props: DeskProps) {
             </tbody>
           </table>
         </div>
+        <details className="explain">
+          <summary>按币种管理货基与批量导入</summary>
+          <div className="currency-status">
+            {[...codes, "CNH"].map((currency) => {
+              const count = Object.values(products).filter(
+                (p) => p.currency === currency,
+              ).length;
+              return (
+                <span
+                  key={currency}
+                  className={"tag " + (count ? "" : "neutral")}
+                >
+                  {currency} · {count ? count + " 只" : "可导入"}
+                </span>
+              );
+            })}
+          </div>
+          <p>
+            可将多个 CSV 放进服务器项目的 data/funds
+            目录，再点“刷新数据”。一份文件对应一个币种的一只基金，支持每日万份净收益和含分红的总回报指数。该目录数据随快照归档，所有平台用户都能查看和导出。只需临时试算时，请用页面上的导入按钮。
+          </p>
+        </details>
         {missing.length > 0 && (
           <p>
             本次未取得 {missing.map(([, x]) => x.name).join("、")}。
@@ -259,7 +287,11 @@ export function Funds(props: DeskProps) {
           </p>
         )}
         <p>
-          点击基金查看走势。可导入一只基金的逐自然日万份净收益和披露日，按日结转。模板是虚构样例，导入仅在本次页面会话使用，刷新网页后清除。
+          点击基金查看走势。支持按币种导入逐日万份净收益和披露日，或导入含分红再投资的
+          <a href="/nav.csv" download>
+            总回报指数模板
+          </a>
+          。模板是虚构样例，导入仅在本次页面会话使用，刷新网页后清除。
         </p>
       </Panel>
       {f && last ? (
@@ -279,11 +311,11 @@ export function Funds(props: DeskProps) {
                   value={period}
                   onChange={setPeriod}
                 />
-                {["CNY", "USD"].includes(f.currency) && (
+                {f.currency !== "CNH" && (
                   <button
                     onClick={() => {
                       choose(code);
-                      go("即期换汇");
+                      props.startSpot(code);
                     }}
                   >
                     即期换汇 <ArrowRight size={14} />
@@ -326,7 +358,9 @@ export function Funds(props: DeskProps) {
                   ? "境内人民币基金仅供比较，不替代离岸融资。"
                   : f.kind === "etf"
                     ? "美元柜台以有量复权收盘估算总回报，起止日均须有成交。"
-                    : "展示按收益归属日计算的收益，回测以披露日记账。"}
+                    : f.kind === "nav"
+                      ? "按导入的同币种总回报指数比较，必须包含分红再投资。"
+                      : "即期按收益归属日计息，期货回测以披露日记账。"}
               {f.check &&
                 " 按" +
                   f.check.method +
@@ -435,9 +469,13 @@ export function ResearchSources({ m }: { m: Market }) {
             {Object.entries(m.research?.reports ?? {}).map(([k, r]) => (
               <tr key={k}>
                 <td>
-                  <a href={r.url} target="_blank" rel="noreferrer">
-                    {r.name} ↗
-                  </a>
+                  {r.url ? (
+                    <a href={r.url} target="_blank" rel="noreferrer">
+                      {r.name} ↗
+                    </a>
+                  ) : (
+                    r.name
+                  )}
                 </td>
                 <td>
                   <SourceActions

@@ -149,7 +149,7 @@ def running(port):
             return True
         if (
             response.status == 200
-            and "<title>衡川固收 · 研究终端</title>".encode() in response.read(16384)
+            and "<title>衡川研究 · 多市场终端</title>".encode() in response.read(16384)
         ):
             return True
     except ConnectionRefusedError:
@@ -167,7 +167,7 @@ def start(port, open_client):
     try:
         with startup_lock():
             if running(port):
-                print("已找到运行中的衡川固收服务。")
+                print("已找到运行中的衡川研究服务。")
             else:
                 prepare_python()
                 prepare_client()
@@ -204,7 +204,7 @@ def start(port, open_client):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="衡川固收一键启动")
+    parser = argparse.ArgumentParser(description="衡川研究一键启动")
     parser.add_argument("--port", type=int, default=8765, help="本地端口，默认 8765")
     parser.add_argument("--no-browser", action="store_true", help="仅启动服务器")
     args = parser.parse_args()

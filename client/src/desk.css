@@ -1,0 +1,549 @@
+.mast {
+  background: var(--blue);
+  color: white;
+}
+.mast-inner,
+main {
+  max-width: 1536px;
+  margin: auto;
+}
+.mast-inner,
+.mast nav,
+.subnav {
+  display: flex;
+  align-items: center;
+}
+.mast-inner {
+  padding: 0 28px;
+  gap: 34px;
+}
+.mast .brand {
+  height: 66px;
+  padding: 0;
+}
+.mast nav,
+.subnav {
+  gap: 4px;
+}
+.mast nav button,
+.subnav button {
+  border: none;
+  background: transparent;
+  font-size: 15px;
+  height: 66px;
+  color: #bdcdde;
+  padding: 0 21px;
+  border-radius: 0;
+  position: relative;
+}
+.mast nav button:hover,
+.mast nav button[aria-pressed="true"] {
+  color: #fff;
+  background: #ffffff0b;
+}
+.mast nav button[aria-pressed="true"]:after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 15px;
+  right: 15px;
+  height: 3px;
+  background: #32dcc0;
+}
+.mast .connection {
+  margin-left: auto;
+  color: #becfdc;
+  font-size: 12px;
+}
+.connection:before {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  background: #60e4c7;
+  width: 6px;
+  height: 6px;
+  border-radius: 8px;
+  margin-right: 8px;
+}
+main header {
+  min-height: 64px;
+  height: auto;
+  gap: 14px;
+  padding: 10px 28px;
+  flex-wrap: wrap;
+}
+.subnav {
+  flex-wrap: wrap;
+}
+.subnav button {
+  height: 36px;
+  border-radius: 7px;
+  font-size: 14px;
+  color: #556b80;
+  padding: 0 15px;
+}
+.subnav button[aria-pressed="true"],
+.subnav button:hover {
+  color: #007969;
+  background: #e5f5f2;
+  font-weight: 600;
+}
+.market-caption {
+  font-size: 20px;
+  letter-spacing: 0.3px;
+  font-weight: 650;
+}
+.market-caption span {
+  font-size: 13px;
+  font-weight: 400;
+  display: inline-block;
+  margin-left: 14px;
+  color: var(--dim);
+}
+.desk-cards,
+.credit-grid,
+.trading-layout,
+.watch-grid,
+.cross-gaps {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.desk-cards .toolbar {
+  margin-top: 16px;
+  font-size: 13px;
+}
+.desk-cards .panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.desk-quote,
+.credit-head {
+  color: #5f778d;
+  font-size: 13px;
+  margin-bottom: 16px;
+}
+.desk-quote strong,
+.credit-head strong {
+  font-size: 31px;
+  letter-spacing: -0.6px;
+  color: #142e45;
+  margin-right: 5px;
+}
+.watch-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 12px;
+}
+.watch-grid button {
+  display: grid;
+  background: #f6f9fc;
+  border: 1px solid #edf1f5;
+  grid-template-columns: 1fr auto;
+  text-align: left;
+  padding: 14px 18px;
+}
+.watch-grid button:hover {
+  border-color: var(--teal);
+  background: #ecfaf7;
+}
+.watch-grid button strong {
+  font-size: 18px;
+  grid-area: 2/1;
+}
+.watch-grid button small,
+.watch-grid button span {
+  text-align: right;
+}
+.watch-grid button span {
+  grid-area: 2/2;
+}
+.credit-grid {
+  grid-template-columns: minmax(0, 1fr) 312px;
+}
+.credit-matrix {
+  border-collapse: separate;
+  border-spacing: 4px;
+}
+.credit-matrix td,
+.credit-matrix th {
+  border: 0;
+  border-radius: 6px;
+  text-align: center;
+  padding: 0;
+  min-width: 74px;
+}
+.credit-matrix th {
+  padding: 9px;
+}
+.credit-matrix td:first-child,
+.credit-matrix th:first-child {
+  position: sticky;
+  left: 0;
+  min-width: 55px;
+  z-index: 1;
+  background: white;
+  text-align: left;
+  padding: 4px;
+  font-weight: 650;
+}
+.credit-matrix button {
+  font-size: 15px;
+  font-weight: 600;
+  color: #174157;
+  width: 100%;
+  border-color: transparent;
+  min-height: 42px;
+}
+.credit-matrix button[aria-pressed="true"],
+.credit-matrix button:hover {
+  outline: 2px solid var(--teal);
+  outline-offset: -2px;
+}
+.credit-matrix .unavailable td {
+  color: #8497ab;
+  font-size: 12px;
+}
+.credit-scale {
+  margin-top: 10px;
+  color: #597187;
+  font-size: 12px;
+}
+.credit-scale i {
+  display: inline-block;
+  background: linear-gradient(90deg, #edf9f6, #b5ddd7);
+  border-radius: 3px;
+  width: 89px;
+  height: 9px;
+}
+.credit-line {
+  display: flex;
+  justify-content: space-between;
+  padding: 11px 0;
+  color: #5f778d;
+  border-bottom: 1px solid #e8eef2;
+}
+.credit-line b {
+  color: #142e45;
+}
+.cross-gaps strong {
+  display: block;
+  font-size: 20px;
+}
+.trading-layout {
+  grid-template-columns: 324px minmax(0, 1fr);
+  align-items: start;
+}
+.trading-layout .stack:first-child {
+  gap: 10px;
+}
+.trading-layout .panel {
+  padding: 17px;
+}
+.trading-layout .metrics {
+  gap: 10px;
+}
+.trading-layout .metrics > div {
+  padding: 14px;
+}
+.trading-layout .metrics strong,
+.trading-layout .spot-paths b {
+  font-size: 17px;
+}
+.trading-layout .stack:first-child .panel-top {
+  margin-bottom: 9px;
+}
+.money-tabs button {
+  flex: 1;
+}
+.pair-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr);
+  gap: 8px;
+  align-items: end;
+  max-width: 100%;
+}
+.pair-picker label,
+.toolbar .pair-picker label {
+  display: grid;
+  gap: 6px;
+  color: #52697f;
+  font-size: 13px;
+  min-width: 0;
+}
+.pair-picker select {
+  height: 38px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 6px;
+}
+.pair-picker button {
+  padding: 0;
+  height: 38px;
+  color: var(--teal);
+}
+.trading-layout .pair-picker {
+  margin: 14px 0;
+}
+.spot-fields {
+  gap: 12px 10px;
+}
+.spot-fields label {
+  font-size: 12px;
+  min-width: 0;
+}
+.spot-fields input,
+.spot-fields select {
+  font-size: 13px;
+  padding: 8px 6px;
+  max-width: 100%;
+}
+.spot-fields label:has(option[value="cash"]) {
+  grid-column: 1/-1;
+}
+.spot-fields label:has(option[value="next"]),
+.spot-fields label:has(option[value="h10"]) {
+  grid-column: auto;
+}
+.spot-full,
+.missing-fund {
+  grid-column: 1/-1;
+}
+.spot-full:not(.tabs) {
+  border-radius: 7px;
+  padding: 10px;
+  background: #f0f7f6;
+  font-size: 13px;
+  color: #176958;
+}
+.spot-full.tabs button {
+  flex: 1;
+  padding: 4px;
+}
+.missing-fund {
+  color: #9c621b;
+  margin-top: -6px;
+}
+.feed-notes,
+.strategy-info {
+  font-size: 12px;
+  line-height: 1.85;
+  color: #506780;
+  padding: 3px 9px;
+}
+.strategy-info {
+  border: 1px solid #d3e8e5;
+  background: #e9f6f4;
+  padding: 9px 14px;
+  border-radius: 9px;
+  color: #24655c;
+}
+@media (max-width: 1160px) {
+  .trading-layout .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .credit-grid {
+    grid-template-columns: minmax(0, 1fr) 265px;
+  }
+  .mast nav button {
+    padding: 0 14px;
+  }
+  .mast-inner {
+    gap: 18px;
+  }
+  main header {
+    padding: 10px 20px;
+  }
+  .subnav button {
+    padding: 0 10px;
+  }
+}
+@media (max-width: 970px) {
+  .credit-grid,
+  .trading-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mast .connection {
+    display: none;
+  }
+  .trading-layout .stack:first-child .panel {
+    overflow: visible;
+  }
+  .spot-fields {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .spot-fields label:has(option[value="cash"]) {
+    grid-column: span 2;
+  }
+  .mast-inner {
+    padding: 0 20px;
+  }
+}
+@media (max-width: 760px) {
+  .mast-inner {
+    flex-wrap: wrap;
+    padding: 0 13px;
+    gap: 0 8px;
+  }
+  .mast .brand {
+    height: 48px;
+    font-size: 16px;
+  }
+  .mast .brand img {
+    width: 27px;
+  }
+  .mast .connection {
+    display: block;
+    font-size: 11px;
+    order: 1;
+  }
+  .mast nav {
+    width: 100%;
+    order: 2;
+    justify-content: space-between;
+  }
+  .mast nav button {
+    font-size: 14px;
+    height: 44px;
+    flex: 1;
+    padding: 0 5px;
+  }
+  .mast nav button svg {
+    display: none;
+  }
+  main header {
+    padding: 8px 12px;
+    gap: 6px;
+  }
+  main header > .tools {
+    width: 100%;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .picker select {
+    width: auto;
+    max-width: 56vw;
+    color: #506174;
+    padding: 6px 6px 6px 33px;
+  }
+  .subnav {
+    gap: 2px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    padding-bottom: 4px;
+  }
+  .subnav button {
+    font-size: 13px;
+    padding: 0 9px;
+    min-height: 30px;
+    height: 32px;
+  }
+  .market-caption {
+    font-size: 18px;
+  }
+  .market-caption span {
+    display: block;
+    font-size: 12px;
+    margin: 5px 0 0;
+  }
+  .desk-cards {
+    grid-template-columns: 1fr;
+  }
+  .trading-layout .panel {
+    padding: 13px;
+  }
+  .watch-grid,
+  .spot-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .watch-grid button {
+    padding: 10px;
+    gap: 3px;
+  }
+  .watch-grid button small {
+    grid-column: span 2;
+    text-align: left;
+  }
+  .watch-grid button strong {
+    font-size: 15px;
+  }
+  .watch-grid button span {
+    font-size: 11px;
+  }
+  .panel-top .tools {
+    max-width: 100%;
+  }
+  .trading-layout .metrics > div {
+    padding: 11px;
+  }
+  .credit-matrix button {
+    font-size: 13px;
+  }
+}
+@media (max-width: 420px) {
+  .watch-grid button {
+    grid-template-columns: 1fr;
+  }
+  .watch-grid button span {
+    grid-area: 3/1;
+    text-align: left;
+  }
+  .watch-grid button small {
+    grid-column: auto;
+  }
+  .pair-picker select {
+    font-size: 12px;
+  }
+}
+
+.credit-head strong,
+.desk-quote strong {
+  display: inline;
+}
+.spot-fields label:has(option[value="cash"]) {
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  .subnav {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+  .subnav button {
+    font-size: 12px;
+    padding: 0 7px;
+  }
+  .credit-grid .tabs {
+    flex-wrap: wrap;
+  }
+  .credit-matrix {
+    border-spacing: 2px;
+    table-layout: fixed;
+  }
+  .credit-matrix td,
+  .credit-matrix th,
+  .credit-matrix th:first-child,
+  .credit-matrix td:first-child {
+    min-width: 0;
+    padding: 2px 0;
+    font-size: 11px;
+  }
+  .credit-matrix td:first-child,
+  .credit-matrix th:first-child {
+    width: 36px;
+  }
+  .credit-matrix button {
+    padding: 0 1px;
+    font-size: clamp(10px, 2.9vw, 13px);
+  }
+  .credit-matrix {
+    min-width: 305px;
+  }
+}
+
+.currency-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}

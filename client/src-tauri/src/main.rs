@@ -13,7 +13,7 @@ fn main() {
                 return Err("Use HTTPS for remote servers".into());
             }
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
-                .title("衡川固收 · 研究终端")
+                .title("衡川研究 · 多市场终端")
                 .inner_size(1440.0, 960.0)
                 .min_inner_size(860.0, 600.0)
                 .build()?;

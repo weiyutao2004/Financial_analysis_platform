@@ -35,8 +35,8 @@ def main():
         from . import store, sync
 
         store.schema.create_all(store.engine)
-        if "onshore" not in (store.market() or {}):
-            print("首次启动，正在采集公开数据…", flush=True)
+        if "credit" not in (store.market() or {}):
+            print("初次启动或数据升级，正在采集公开数据…", flush=True)
             sync.sync()
         uvicorn.run(
             "server.main:app", host="127.0.0.1", port=args.port, proxy_headers=False
