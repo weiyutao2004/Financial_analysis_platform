@@ -2,7 +2,7 @@
 
 import itertools
 from bisect import bisect_left
-from datetime import date
+from datetime import date, datetime
 from math import isfinite
 from typing import Literal
 
@@ -102,6 +102,8 @@ def initialize(cfg, m, model=None):
 
 
 def side_price(account, mid, side):
+    if account["config"]["kind"] == "intraday":
+        return account["ask" if side > 0 else "bid"]
     return mid * (1 + side * account["config"]["spread"] / 10000)
 
 
@@ -118,7 +120,8 @@ def mark(a):
         }
     cfg = a["config"]
     exit_price = side_price(a, a["mid"], -p["side"])
-    days = (date.fromisoformat(a["day"]) - date.fromisoformat(p["day"])).days
+    elapsed = datetime.fromisoformat(a["day"]) - datetime.fromisoformat(p["day"])
+    days = elapsed.total_seconds() / 86400
     financing = money(p["notional"] * cfg["financing"] / 100 * days / 365)
     net = money(
         p["side"] * p["units"] * (exit_price - p["price"]) - 2 * cfg["fee"] - financing
@@ -136,7 +139,12 @@ def mark(a):
 
 
 def record(a):
-    a["curve"].append([a["day"], mark(a)["equity"]])
+    equity = mark(a)["equity"]
+    if a["config"]["kind"] == "intraday":
+        a["peak"] = max(equity, a["peak"])
+        a["drawdown"] = max(a["drawdown"], 100 * (1 - equity / a["peak"]))
+        return
+    a["curve"].append([a["day"], equity])
 
 
 def enter(a, action, terms):
@@ -191,6 +199,10 @@ def tick(a, day, mid):
         return
     a["mid"], a["day"] = mid, day
     a["trail"] = (a["trail"] + [[day, mid]])[-61:]
+    return check_risk(a)
+
+
+def check_risk(a):
     if p := a["position"]:
         state = mark(a)
         change = round(p["side"] * (state["exitPrice"] / p["price"] - 1) * 100, 10)

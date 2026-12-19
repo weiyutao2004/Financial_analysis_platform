@@ -26,7 +26,7 @@ import { type Pair, pairName, priceDigits, rates } from "./cross";
 import { useModel, Connection } from "./Advisor";
 import "./lab.css";
 
-type Terms = {
+export type Terms = {
   leverage: number;
   allocation: number;
   stop: number;
@@ -112,7 +112,7 @@ type Account = Summary & {
 };
 const pct = (n?: number | null) => (n == null ? "—" : fmt(n) + "%");
 const pnl = (n: number) => <span className={tone(n)}>{signed(n)}</span>;
-function Sizing({
+export function Sizing({
   value: t,
   change,
   balance,
@@ -1157,6 +1157,9 @@ export function Trading({
           </span>
         </div>
         <div className="tools">
+          {paper && (
+            <button onClick={() => go("盘中模拟")}>OANDA 盘中模拟</button>
+          )}
           {!paper && <Connection state={state} go={go} />}
           {available.length > 0 && (
             <select

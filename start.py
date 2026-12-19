@@ -207,12 +207,22 @@ def main():
     parser = argparse.ArgumentParser(description="衡川研究一键启动")
     parser.add_argument("--port", type=int, default=8765, help="本地端口，默认 8765")
     parser.add_argument("--no-browser", action="store_true", help="仅启动服务器")
+    tools = parser.add_mutually_exclusive_group()
+    tools.add_argument("--oanda-setup", action="store_true", help="配置模拟行情并退出")
+    tools.add_argument("--oanda-check", action="store_true", help="检查模拟行情并退出")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("端口范围为 1–65535")
     os.chdir(ROOT)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
+        if args.oanda_setup or args.oanda_check:
+            with startup_lock():
+                prepare_python()
+            option = "--setup" if args.oanda_setup else "--check"
+            return subprocess.run(
+                [PYTHON, "-m", "server.oanda", option], check=False
+            ).returncode
         return start(args.port, not args.no_browser)
     except KeyboardInterrupt:
         return 0

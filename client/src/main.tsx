@@ -27,6 +27,7 @@ import "./style.css";
 
 import "./desk.css";
 import { Advisor, ModelSettings, type Launch } from "./Advisor";
+import { LiveDesk } from "./LiveDesk";
 import { Trading } from "./Trading";
 
 const nav = [
@@ -41,7 +42,11 @@ const nav = [
     ChartNoAxesCombined,
     ["收益率曲线", "信用债", "行情 K 线", "债券库", "单券定价", "组合风险"],
   ],
-  ["智能研究", Bot, ["研究助手", "个人模拟盘", "历史决策", "模型设置"]],
+  [
+    "智能研究",
+    Bot,
+    ["研究助手", "个人模拟盘", "盘中模拟", "历史决策", "模型设置"],
+  ],
   ["数据中心", Database, ["数据源", "货币基金", "基准利率"]],
 ] as const;
 const labels: Record<string, string> = {
@@ -210,6 +215,7 @@ function App() {
           (r) => r.state === "缓存" || r.state === "已过期",
         ),
     );
+  const live = active === "盘中模拟";
   const old = market && market.id !== market.versions[0].id;
   const props = { book, save, edit, notify };
   return (
@@ -240,7 +246,7 @@ function App() {
             ))}
           </nav>
           <span className="connection">
-            {market ? "已连接" : "等待数据"}　·　v0.6.0
+            {live ? "盘中服务" : market ? "已连接" : "等待数据"}　·　v0.7.0
           </span>
         </div>
       </div>
@@ -257,37 +263,47 @@ function App() {
               </button>
             ))}
           </div>
-          <div className="tools">
-            {market && (
-              <label className="picker">
-                <CalendarDays size={16} />
-                <select
-                  disabled={busy}
-                  aria-label="行情快照"
-                  value={market.id}
-                  onChange={(e) => load(e.target.value)}
-                >
-                  {market.versions.map((v, i) => (
-                    <option value={v.id} key={v.id}>
-                      {i === 0 ? "最新快照" : "历史 #" + v.id}　{time(v.asof)}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown size={14} />
-              </label>
-            )}
-            <button
-              disabled={busy}
-              className="primary"
-              onClick={() => load(undefined, true)}
-            >
-              <RefreshCw className={busy ? "spin" : ""} size={15} />
-              {busy ? "同步中" : "刷新数据"}
-            </button>
-          </div>
+          {live ? (
+            <span className="muted">OANDA Practice · 独立行情</span>
+          ) : (
+            <div className="tools">
+              {market && (
+                <label className="picker">
+                  <CalendarDays size={16} />
+                  <select
+                    disabled={busy}
+                    aria-label="行情快照"
+                    value={market.id}
+                    onChange={(e) => load(e.target.value)}
+                  >
+                    {market.versions.map((v, i) => (
+                      <option value={v.id} key={v.id}>
+                        {i === 0 ? "最新快照" : "历史 #" + v.id}　{time(v.asof)}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown size={14} />
+                </label>
+              )}
+              <button
+                disabled={busy}
+                className="primary"
+                onClick={() => load(undefined, true)}
+              >
+                <RefreshCw className={busy ? "spin" : ""} size={15} />
+                {busy ? "同步中" : "刷新数据"}
+              </button>
+            </div>
+          )}
         </header>
         <div className="content">
-          {market &&
+          {live && (
+            <div className="stack">
+              <LiveDesk />
+            </div>
+          )}
+          {!live &&
+            market &&
             (problem || old || market.checks.some((c) => !c.ok) || stale) && (
               <button className="warning" onClick={() => go("数据源")}>
                 {old ? "正在查看历史行情快照，持仓仍为当前版本。 " : ""}
@@ -299,7 +315,11 @@ function App() {
           {market ? (
             <div key={market.id}>
               {pages.map((page) => {
-                if (page !== active && !history.includes(page)) return null;
+                if (
+                  page === "盘中模拟" ||
+                  (page !== active && !history.includes(page))
+                )
+                  return null;
                 return (
                   <Activity
                     key={page}
@@ -454,7 +474,7 @@ function App() {
                 );
               })}
             </div>
-          ) : (
+          ) : live ? null : (
             <div className="empty">
               <Database size={32} />
               <h2>{busy ? "正在读取行情…" : "尚无行情快照"}</h2>
@@ -469,7 +489,7 @@ function App() {
           )}
         </div>
       </main>
-      {status && (
+      {status && !live && (
         <div role="status" className="toast">
           {status}
           <button aria-label="关闭" onClick={() => notify("")}>

@@ -1,0 +1,186 @@
+.live-guide,
+.live-watch,
+.live-layout {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.live-guide > div,
+.live-placeholder {
+  padding: 18px;
+  border-radius: 10px;
+  background: #f3f8fa;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.live-guide h3 {
+  font-size: 15px;
+  margin: 0;
+}
+.live-guide code {
+  font-size: 13px;
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-top: 14px;
+  color: #007767;
+}
+.live-watch {
+  grid-template-columns: repeat(auto-fit, minmax(236px, 1fr));
+  gap: 12px;
+}
+.live-watch button {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  text-align: left;
+  gap: 7px;
+  padding: 13px 16px;
+  border-radius: 11px;
+  min-width: 0;
+  font-size: 14px;
+}
+.live-watch button[aria-pressed="true"] {
+  border-color: var(--teal);
+  background: #f0fcfa;
+  box-shadow: inset 0 0 0 1px var(--teal);
+}
+.live-watch button > small,
+.live-watch button > span:last-child {
+  text-align: right;
+}
+.live-watch button small {
+  color: #5d7386;
+  font-size: 12px;
+  font-weight: 400;
+}
+.live-watch button span {
+  font-size: 17px;
+  font-weight: 650;
+}
+.live-badge,
+.live-info,
+.live-ohlc,
+.live-period {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 13px;
+  color: #587089;
+}
+.live-badge {
+  background: #fff4dd;
+  color: #936011;
+  border-radius: 20px;
+  padding: 7px 12px;
+  gap: 6px;
+}
+.live-badge.ok {
+  background: #dff7ee;
+  color: #007762;
+}
+.live-info {
+  font-size: 12px;
+}
+.live-layout {
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 355px);
+  align-items: start;
+}
+.live-layout > * {
+  min-width: 0;
+}
+.live-layout .lab-form {
+  gap: 12px;
+}
+.live-period {
+  justify-content: space-between;
+}
+.live-ohlc {
+  font-size: 12px;
+  gap: 5px 13px;
+  margin-top: 14px;
+}
+.live-plot {
+  height: 337px;
+  width: 100%;
+}
+.live-placeholder {
+  min-height: 210px;
+  display: grid;
+  place-items: center;
+  color: var(--dim);
+}
+.live-hint span {
+  color: #c44942;
+}
+.live-hint em {
+  font-style: normal;
+  color: #008976;
+}
+.panel .live-hint {
+  font-size: 12px;
+  margin-top: 8px;
+}
+.live-chart .panel-top {
+  flex-wrap: wrap;
+}
+.live-chart .tabs {
+  flex-wrap: wrap;
+}
+@media (max-width: 1050px) {
+  .live-watch {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .live-guide {
+    grid-template-columns: 1fr;
+  }
+  .live-layout .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 910px) {
+  .live-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 620px) {
+  .live-watch button {
+    padding: 9px 10px;
+    font-size: 12px;
+    gap: 3px;
+    grid-template-columns: auto auto;
+  }
+  .live-watch button span {
+    font-size: 14px;
+  }
+  .live-watch button small {
+    font-size: 10px;
+  }
+  .live-watch button span small {
+    display: block;
+  }
+  .live-watch {
+    gap: 7px;
+  }
+  .live-plot {
+    height: 275px;
+  }
+  .live-ohlc {
+    font-size: 11px;
+    gap: 4px 9px;
+  }
+  .live-period .tabs button {
+    font-size: 12px;
+    padding: 5px 8px;
+  }
+}
+
+.live-layout .lab-form strong[role="status"] {
+  color: #066b5e;
+  font-size: 14px;
+}
+.live-chart .live-hint em {
+  font: inherit;
+  color: #008976;
+  margin-right: 8px;
+}

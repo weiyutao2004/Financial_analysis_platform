@@ -1,3 +1,4 @@
+import asyncio
 import csv
 import io
 import json
@@ -6,10 +7,18 @@ import secrets
 import threading
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile, ZipFile
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -19,6 +28,8 @@ from openpyxl.utils.exceptions import InvalidFileException
 from . import backtest, onshore, spot, store
 from .analytics import Bond, Book, Carry, analyze, carry, model_bonds, price
 from .lab import router as lab_router
+from .live import Feed
+from .live import router as live_router
 from .sync import sync
 
 refresh_lock = threading.Lock()
@@ -29,16 +40,20 @@ users = json.loads(os.getenv("BOND_USERS", "{}"))
 @asynccontextmanager
 async def lifespan(app):
     store.schema.create_all(store.engine)
-    yield
-    store.engine.dispose()
+    app.state.feed = Feed()
+    app.state.feed.start()
+    try:
+        yield
+    finally:
+        await app.state.feed.stop()
+        store.engine.dispose()
 
 
 app = FastAPI(title="衡川研究", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1500)
 
 
-@app.middleware("http")
-async def access(request: Request, call_next):
+def identity(request):
     import base64
 
     user = "local"
@@ -55,26 +70,37 @@ async def access(request: Request, call_next):
             ):
                 raise ValueError()
         except (ValueError, KeyError, UnicodeError):
-            return JSONResponse(
-                {"detail": "请登录"},
-                401,
-                headers={"WWW-Authenticate": 'Basic realm="BondDesk"'},
-            )
-        if (
-            request.method in ("POST", "PUT")
-            and (
-                request.url.path in ("/api/book", "/api/refresh")
-                or request.url.path.startswith("/api/lab/")
-            )
-            and users[user].get("readonly")
-        ):
-            return JSONResponse({"detail": "此账号仅可查看"}, 403)
+            return None
     elif request.client and request.client.host not in (
         "127.0.0.1",
         "::1",
         "testclient",
     ):
+        return None
+    return user
+
+
+@app.middleware("http")
+async def access(request: Request, call_next):
+    user = identity(request)
+    if user is None:
+        if users:
+            return JSONResponse(
+                {"detail": "请登录"},
+                401,
+                headers={"WWW-Authenticate": 'Basic realm="BondDesk"'},
+            )
         return JSONResponse({"detail": "远程访问需配置 BOND_USERS"}, 403)
+    if (
+        users
+        and users[user].get("readonly")
+        and request.method in ("POST", "PUT")
+        and (
+            request.url.path in ("/api/book", "/api/refresh")
+            or request.url.path.startswith(("/api/lab/", "/api/live/"))
+        )
+    ):
+        return JSONResponse({"detail": "此账号仅可查看"}, 403)
     if request.method in ("POST", "PUT") and request.headers.get("X-Bond-Desk") != "1":
         return JSONResponse({"detail": "缺少请求标识"}, 403)
     request.state.user = user
@@ -253,6 +279,32 @@ async def import_bonds(request: Request):
 
 
 app.include_router(lab_router)
+app.include_router(live_router)
+
+
+@app.websocket("/api/live/ws")
+async def live_socket(ws: WebSocket):
+    user = identity(ws)
+    try:
+        origin = urlsplit(ws.headers.get("origin", ""))
+    except ValueError:
+        await ws.close(code=1008)
+        return
+    if (
+        user is None
+        or origin.scheme not in ("http", "https")
+        or origin.netloc.lower() != ws.headers.get("host", "").lower()
+    ):
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    try:
+        while True:
+            await ws.send_json(await asyncio.to_thread(ws.app.state.feed.status, user))
+            await asyncio.sleep(0.5)
+    except (WebSocketDisconnect, OSError):
+        pass
+
 
 app.mount(
     "/",
