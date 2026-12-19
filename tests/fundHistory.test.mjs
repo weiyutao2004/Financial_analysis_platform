@@ -112,3 +112,26 @@ test("no fund, removed selection and removed file never default to zero-rate cas
   assert.equal(fundChoice([], "", "", "fixed"), "fixed");
   assert.equal(fundChoice(["000198", code], code, "000198"), code);
 });
+
+test("benchmarks stay separate from funds and require both a choice and coverage", () => {
+  assert.equal(fundChoice([], "", "", undefined, false, true), "");
+  assert.equal(fundChoice([code], "", "", undefined, false, true), code);
+  assert.equal(fundChoice([], "", "", "benchmark", false, true), "benchmark");
+  assert.equal(fundChoice([], "", "", "benchmark", false, false), "");
+  const m = {
+    benchmarks: {
+      series: { EUR: { "2024-01-22": 0 }, SGD: { "2024-01-22": 3.5 } },
+      soraDates: { "2024-01-22": "2024-01-19" },
+    },
+  };
+  assert.deepEqual(fundCatalog(m, session), {});
+  assert.equal(sourceData(m, "benchmarks", "EUR").rows[0][2], 0);
+  assert.deepEqual(sourceData(m, "benchmarks", "SGD").rows[0].slice(0, 5), [
+    "2024-01-22",
+    "SGD",
+    3.5,
+    "2024-01-19",
+    "公布日",
+  ]);
+  assert.equal(sourceData({}, "benchmarks", "EUR").rows.length, 0);
+});

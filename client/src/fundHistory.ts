@@ -21,12 +21,14 @@ export function fundChoice(
   preferred: string,
   previous?: string,
   hasFile = false,
+  hasBenchmark = false,
 ) {
   if (previous === undefined)
     return [selected, preferred].find((k) => keys.includes(k)) ?? keys[0] ?? "";
   if (
     previous === "cash" ||
     previous === "fixed" ||
+    (previous === "benchmark" && hasBenchmark) ||
     (previous === "file" && hasFile)
   )
     return previous;

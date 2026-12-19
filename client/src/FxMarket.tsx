@@ -5,7 +5,6 @@ import {
   Panel,
   Tabs,
   Chart,
-  Metrics,
   fmt,
   signed,
   download,
@@ -24,7 +23,7 @@ import {
   type Pair,
 } from "./cross";
 import { PriceChart } from "./Candles";
-import { aggregate } from "./bars";
+import { aggregate, barExport } from "./bars";
 
 export const dollarEuro: Pair = { origin: "USD", target: "EUR" };
 export const yuanDollar: Pair = { origin: "CNY", target: "USD" };
@@ -116,10 +115,6 @@ export function FxMarket({
   );
   const last = history.at(-1);
   const digits = priceDigits(last?.value ?? 1);
-  const pct = (n: number) =>
-    last && history.length > n
-      ? signed(100 * (last.value / history.at(-n - 1)!.value - 1)) + "%"
-      : "—";
   const fav = watch.some((v) => pairName(v) === title);
   return (
     <>
@@ -157,77 +152,50 @@ export function FxMarket({
         </p>
       </Panel>
       {last ? (
-        <>
-          <Metrics
-            items={[
-              [title, fmt(last.value, digits)],
-              ["最近观测", last.day],
-              ["较上期", pct(1)],
-              ["近 21 期", pct(21)],
-            ]}
-          />
-          <Panel
-            title={title + " · 历史参考价"}
-            actions={
-              <>
-                {period !== "日线" && (
-                  <Tabs
-                    options={["K 线", "折线"]}
-                    value={view}
-                    onChange={display}
-                  />
-                )}
+        <Panel
+          title={title + " · 历史参考价"}
+          actions={
+            <>
+              {period !== "日线" && (
                 <Tabs
-                  options={["日线", "周 K", "月 K"]}
-                  value={period}
-                  onChange={set}
+                  options={["K 线", "折线"]}
+                  value={view}
+                  onChange={display}
                 />
-                <Export
-                  onClick={() =>
-                    download(
-                      title.replace("/", "-") + "-" + period + "-" + m.id,
-                      [
-                        [
-                          "起始",
-                          "截止",
-                          title + " 开",
-                          "高",
-                          "低",
-                          "收",
-                          "观测数",
-                        ],
-                        ...bars.map((b) => [
-                          b.start,
-                          b.end,
-                          b.open,
-                          b.high,
-                          b.low,
-                          b.close,
-                          b.count,
-                        ]),
-                      ],
-                    )
-                  }
-                />
-              </>
-            }
-          >
-            <PriceChart
-              bars={bars}
-              title={title}
-              unit=""
-              show={period === "日线" ? "折线" : view}
-              decimals={digits}
-              ma={[]}
-            />
-            <p>
-              美联储 H.10
-              公开副本，同日按每美元报价折算。每个报价日仅一笔观测，周 K、月 K
-              由日参考价聚合，不含盘中高低点。{history[0].day} 至 {last.day}，共{" "}
-              {history.length} 条。
-            </p>
-          </Panel>
-        </>
+              )}
+              <Tabs
+                options={["日线", "周 K", "月 K"]}
+                value={period}
+                onChange={set}
+              />
+              <Export
+                onClick={() =>
+                  download(
+                    title.replace("/", "-") + "-" + period + "-" + m.id,
+                    barExport(bars),
+                  )
+                }
+              />
+            </>
+          }
+        >
+          <PriceChart
+            key={title + period + view}
+            period={period}
+            bars={bars}
+            title={title}
+            unit=""
+            show={period === "日线" ? "折线" : view}
+            decimals={digits}
+            ma={[]}
+          />
+          <p>
+            美联储 H.10 公开副本，同日按每美元报价折算。每个报价日仅一笔观测，周
+            K、月 K
+            由日参考价聚合，不含盘中高低点。变动率按所选期收值与最新报价计算，末期可能尚未结束。
+            {history[0].day} 至 {last.day}，共 {history.length} 条。
+          </p>
+        </Panel>
       ) : (
         <div className="warning">
           该快照没有可配对的同日汇率，请刷新数据或在即期套息中导入文件。

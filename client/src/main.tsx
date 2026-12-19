@@ -18,6 +18,7 @@ import { Overview, Curves, Sources } from "./Markets";
 import { Library, Pricing, Portfolio, instrument } from "./Bonds";
 import { Spot } from "./Spot";
 import { Carry } from "./Carry";
+import { Benchmarks } from "./Benchmarks";
 import { Candles } from "./Candles";
 import { Funds, empty } from "./Research";
 import { Backtest } from "./Backtest";
@@ -37,7 +38,7 @@ const nav = [
     ChartNoAxesCombined,
     ["收益率曲线", "信用债", "行情 K 线", "债券库", "单券定价", "组合风险"],
   ],
-  ["数据中心", Database, ["数据源", "货币基金"]],
+  ["数据中心", Database, ["数据源", "货币基金", "基准利率"]],
 ] as const;
 const labels: Record<string, string> = {
   外汇套息: "远期情景",
@@ -187,7 +188,11 @@ function App() {
   };
   const stale =
     market &&
-    [market.credit?.reports, market.onshore?.reports].some(
+    [
+      market.credit?.reports,
+      market.onshore?.reports,
+      market.benchmarks?.reports,
+    ].some(
       (reports) =>
         reports &&
         Object.values(reports).some(
@@ -224,7 +229,7 @@ function App() {
             ))}
           </nav>
           <span className="connection">
-            {market ? "已连接" : "等待数据"}　·　v0.4.1
+            {market ? "已连接" : "等待数据"}　·　v0.5.0
           </span>
         </div>
       </div>
@@ -374,6 +379,7 @@ function App() {
                           initial={charts.bonds}
                         />
                       )}
+                      {page === "基准利率" && <Benchmarks m={market} />}
                       {page === "货币基金" && (
                         <Funds
                           m={market}

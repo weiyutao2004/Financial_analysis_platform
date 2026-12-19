@@ -35,7 +35,7 @@ def main():
         from . import store, sync
 
         store.schema.create_all(store.engine)
-        if "credit" not in (store.market() or {}):
+        if not {"credit", "benchmarks"}.issubset(store.market() or {}):
             print("初次启动或数据升级，正在采集公开数据…", flush=True)
             sync.sync()
         uvicorn.run(

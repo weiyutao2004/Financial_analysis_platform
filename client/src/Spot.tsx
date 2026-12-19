@@ -501,6 +501,8 @@ function Results({
                     fixed: "假设单利",
                     cash: "现金 0%",
                     rate: "七日年化滞后估算",
+                    policy: "政策利率估算",
+                    sora: "隔夜 SORA 估算",
                     etf: "ETF 复权价",
                     nav: "总回报指数",
                   }[k] ?? "万份收益"),
@@ -769,6 +771,12 @@ export function Spot({
 }: DeskProps & { initial?: Pair }) {
   const products = fundCatalog(m, session);
   const reports = m.onshore?.reports;
+  const benchmark = (c: Currency) => {
+    const report = m.benchmarks?.reports[c];
+    return report?.count && m.benchmarks?.series[c]?.[report.last] != null
+      ? report
+      : undefined;
+  };
   const options = (currency: Currency) =>
     Object.keys(products).filter((k) => products[k].currency === currency);
   const selected = products[fund]?.currency as Currency | undefined;
@@ -799,6 +807,7 @@ export function Spot({
       preferred,
       old?.code,
       Boolean(uploads[c]?.text),
+      Boolean(benchmark(c)),
     );
     return { code, rate: old?.rate ?? (c === "USD" ? 4 : 2) };
   }
@@ -812,7 +821,9 @@ export function Spot({
   const local = side(a),
     foreign = side(b);
   const mode = (s: Side) =>
-    s.code === "fixed" || s.code === "cash" ? s.code : "fund";
+    s.code === "fixed" || s.code === "cash" || s.code === "benchmark"
+      ? s.code
+      : "fund";
   function file(c: Currency, s: Side) {
     return s.code.startsWith("FILE-")
       ? session.files.income
@@ -821,6 +832,11 @@ export function Spot({
         : undefined;
   }
   const key = (s: Side) => (s.code.startsWith("FILE-") ? "file" : s.code);
+  function chartLabel(s: Side, currency: Currency) {
+    if (mode(s) === "benchmark")
+      return currency === "SGD" ? "SORA" : "政策利率";
+    return mode(s) === "fund" && key(s) !== "file" ? s.code : "";
+  }
   const request = {
     ...cfg,
     ...pair,
@@ -846,6 +862,10 @@ export function Spot({
     ...(!loan && local.code === "cash" ? [a] : []),
     ...(foreign.code === "cash" ? [b] : []),
   ];
+  const benchmarkCurrencies = [
+    ...(!loan && local.code === "benchmark" ? [a] : []),
+    ...(foreign.code === "benchmark" ? [b] : []),
+  ];
   const { value, error } = useAnalysis<Result>(
     "spot?snapshot=" + m.id,
     unselected.length ? null : request,
@@ -861,6 +881,7 @@ export function Spot({
     const s = side(c),
       keys = options(c);
     const coverage = products[s.code]?.coverage;
+    const ref = benchmark(c);
     return (
       <>
         <Select
@@ -882,6 +903,7 @@ export function Spot({
           {uploads[c]?.text && (
             <option value="file">CSV · {uploads[c].name}</option>
           )}
+          {ref && <option value="benchmark">{ref.name}（估算）</option>}
           <option value="cash">{c} 现金 · 不计息</option>
           <option value="fixed">自定义年率 · 假设</option>
         </Select>
@@ -890,9 +912,23 @@ export function Spot({
             万份收益 {coverage.income} 条 · 七日年化 {coverage.rates} 条
           </small>
         )}
-        {!keys.length && !uploads[c]?.text && (
+        {ref && s.code === "benchmark" && (
+          <small className="fund-coverage">
+            {ref.kind === "sora" ? "公布日" : "最新观测"} {ref.last} ·{" "}
+            {fmt(m.benchmarks?.series[c][ref.last], 4)}% · {ref.state}
+          </small>
+        )}
+        {!keys.length && !uploads[c]?.text && s.code !== "benchmark" && (
           <small className="missing-fund">
-            {c} 暂无可用货基，可在下方导入数据。
+            {c} 暂无可用货基，可导入文件。
+            {ref && !s.code && (
+              <button
+                className="text"
+                onClick={() => updateSide(c, { code: "benchmark" })}
+              >
+                用 {c === "SGD" ? "新元 SORA" : c + " 政策利率"}估算
+              </button>
+            )}
           </small>
         )}
         {s.code === "fixed" && (
@@ -1160,6 +1196,16 @@ export function Spot({
             {vintages.map((v) => (
               <div key={v}>{v}</div>
             ))}
+            {benchmarkCurrencies.map((c) => (
+              <div key={c}>
+                {benchmark(c)?.name} · {benchmark(c)?.first} 至{" "}
+                {benchmark(c)?.last} ·{" "}
+                {c === "SGD" ? "MAS / Numbers.sg" : "BIS 公开副本"}
+              </div>
+            ))}
+            <button className="text" onClick={() => go("基准利率")}>
+              查看基准利率 <ArrowRight size={13} />
+            </button>
             <button className="text" onClick={() => go("数据源")}>
               查看数据来源 <ArrowRight size={13} />
             </button>
@@ -1169,6 +1215,19 @@ export function Spot({
           <div className="strategy-info">
             {loan ? "换回金额减原币借款本息" : "换回金额减同期原币留存终值"}
             ，计入双向成本。汇率未锁定，可能亏损。
+            {!!benchmarkCurrencies.length && (
+              <b>
+                {" "}
+                {benchmarkCurrencies.join("、")}{" "}
+                按历史基准年率估算，实际可得收益可能不同。按年率除以 365
+                逐日复投，观测超过 7 天即停用。
+                {benchmarkCurrencies.includes("SGD") &&
+                  "新元 SORA 按公布日生效。"}
+                {benchmarkCurrencies.some(
+                  (c) => benchmark(c)?.state !== "格式通过",
+                ) && "所选利率含缓存或过期数据。"}
+              </b>
+            )}
             {hasHistory &&
               " 人民币货基按每日万份收益计息。缺少七日年化不影响结算，缺少万份收益会排除相关窗口。"}
             {cash.length > 0 && <b> {cash.join("、")} 按现金 0% 计息。</b>}
@@ -1179,9 +1238,13 @@ export function Spot({
           </div>
           {unselected.length ? (
             <div role="status" className="warning">
-              暂未计算。请为 {unselected.join("、")}{" "}
-              选择基金或导入收益数据。仅做情景试算时，可手动选择「现金 ·
-              不计息」或「自定义年率」。
+              暂未计算。请为 {unselected.join("、")} 选择基金或导入收益数据。
+              {unselected.some((c) => benchmark(c))
+                ? "可手动选择历史基准利率估算。"
+                : !m.benchmarks
+                  ? "此快照没有基准利率，请刷新数据获取。"
+                  : ""}
+              也可手动选择「现金 · 不计息」或「自定义年率」。
             </div>
           ) : error ? (
             <div role="alert" className="warning">
@@ -1198,16 +1261,7 @@ export function Spot({
                   (hasHistory ? historyView(value.fundLines) : "annual"),
                 changeView,
               }}
-              codes={[
-                loan
-                  ? ""
-                  : mode(local) === "fund" && key(local) !== "file"
-                    ? local.code
-                    : "",
-                mode(foreign) === "fund" && key(foreign) !== "file"
-                  ? foreign.code
-                  : "",
-              ]}
+              codes={[loan ? "" : chartLabel(local, a), chartLabel(foreign, b)]}
               picked={picked}
               pick={pick}
               change={term}

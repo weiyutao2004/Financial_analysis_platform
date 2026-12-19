@@ -61,7 +61,16 @@ export type Feed = {
   error?: string;
   sha256?: string;
 };
+export type BenchmarkReport = Omit<Feed, "age"> & {
+  first?: string;
+  kind: "policy" | "sora";
+};
 export type Market = {
+  benchmarks?: {
+    reports: Record<string, BenchmarkReport>;
+    series: Record<string, Record<string, number>>;
+    soraDates: Record<string, string>;
+  };
   credit?: {
     tenors: number[];
     reports: Record<string, Omit<Feed, "age"> & { first?: string }>;
@@ -289,6 +298,7 @@ export type Trace = {
   color?: string;
   dashed?: boolean;
   bar?: boolean;
+  step?: boolean;
 };
 export function Chart({
   labels,
@@ -365,6 +375,7 @@ export function Chart({
           type: line.bar ? "bar" : "line",
           data: line.data,
           barMaxWidth: 30,
+          step: line.step ? "end" : false,
           smooth: tiny ? 0.3 : curve ? 0.22 : false,
           showSymbol: curve,
           symbol: "circle",

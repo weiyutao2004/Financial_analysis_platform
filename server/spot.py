@@ -11,6 +11,7 @@ from typing import Literal
 import QuantLib as ql
 from pydantic import Field
 
+from . import benchmarks
 from .analytics import Input
 from .backtest import Files, imports, records
 from .onshore import CURRENCIES, domestic_history, exchange_rates
@@ -18,6 +19,12 @@ from .research import day, number
 
 ONE = timedelta(days=1)
 TENORS = (7, 30, 60, 90, 180, 365)
+# Inclusive age in days for an observation usable at the start of an accrual day.
+RATE_AGES = {
+    "rate": (2, 8),
+    "policy": (0, benchmarks.MAX_AGE),
+    "sora": (0, benchmarks.MAX_AGE),
+}
 
 
 class Settings(Input):
@@ -25,7 +32,7 @@ class Settings(Input):
     target: str = Field(default="USD", max_length=3)
     funding: Literal["own", "loan"] = "own"
     allocation: float = Field(default=100, gt=0, le=100)
-    local_mode: Literal["fund", "cash", "fixed"] = "fund"
+    local_mode: Literal["fund", "benchmark", "cash", "fixed"] = "fund"
     local_annual: float = Field(default=0, ge=-5, le=50)
     borrow_annual: float = Field(default=4.5, ge=-5, le=50)
     principal: float = Field(default=100000, ge=1, le=1e10)
@@ -36,7 +43,7 @@ class Settings(Input):
     roll: Literal["next", "skip"] = "next"
     local: str = Field(default="000198", max_length=40)
     foreign: str = Field(default="VMFXX", max_length=40)
-    mode: Literal["fund", "cash", "fixed"] = "fund"
+    mode: Literal["fund", "benchmark", "cash", "fixed"] = "fund"
     annual: float = Field(default=3, ge=-5, le=50)
     spread: float = Field(default=5, ge=0, le=500)
     fee: float = Field(default=0, ge=0, le=1e6)
@@ -164,6 +171,26 @@ def starts(calendar, cfg, quotes):
         yield d
 
 
+def annual_lookup(product):
+    # A benchmark is keyed by effective day (SORA by publication day). US
+    # MMF yields keep the conservative two-day lag used by the futures desk.
+    rates = {
+        date.fromisoformat(r["day"]): r["rate"]
+        for r in product["rows"]
+        if r.get("rate") is not None
+    }
+    dates = sorted(rates)
+    lag, limit = RATE_AGES[product["kind"]]
+
+    def lookup(start):
+        i = bisect_right(dates, start - lag * ONE) - 1
+        if i < 0 or (start - dates[i]).days > limit:
+            return None
+        return rates[dates[i]]
+
+    return lookup
+
+
 def index_return(product, first, last):
     """Precompute wealth and missing-day counts. Never forward-fill missing fund income."""
     data = {date.fromisoformat(r["day"]): r for r in product["rows"]}
@@ -176,19 +203,13 @@ def index_return(product, first, last):
             return data[b]["index"] / data[a]["index"]
 
         return etf_value
-    dates = sorted(d for d, r in data.items() if r.get("rate") is not None)
+    lookup = annual_lookup(product) if product["kind"] in RATE_AGES else None
     index = {first: 1.0}
     missing = {first: 0}
     for d in calendar_days(first + ONE, last):
-        if product["kind"] == "rate":
-            # Same two-day publication lag as the futures simulator.
-            t = d - ONE
-            i = bisect_right(dates, t - 2 * ONE) - 1
-            gain = (
-                data[dates[i]]["rate"] / 36500
-                if i >= 0 and (t - dates[i]).days <= 8
-                else None
-            )
+        if lookup is not None:
+            rate = lookup(d - ONE)
+            gain = rate / 36500 if rate is not None else None
         else:
             income = data.get(d, {}).get("income")
             gain = income / 10000 if income is not None else None
@@ -214,6 +235,9 @@ def fund_lines(calendar, local, foreign, local_return, target_return, cfg):
     def rates(product, fixed):
         if not product:
             return {str(d): fixed for d in calendar}
+        if product["kind"] in ("policy", "sora"):
+            lookup = annual_lookup(product)
+            return {str(d): lookup(d) for d in calendar}
         return {
             r["day"]: r["rate"] for r in product["rows"] if r.get("rate") is not None
         }
@@ -334,33 +358,40 @@ def simulate(cfg, snapshot, today):
     funds = snapshot.get("research", {}).get("funds", {})
     quotes, ref = prices(cfg, series, today)
     loan = cfg.funding == "loan"
+
+    def holding(mode, code, currency, text):
+        if mode == "benchmark":
+            if text:
+                raise ValueError("基准利率与基金文件不可同时使用")
+            return benchmarks.product(snapshot, currency)
+        if mode == "fund":
+            return select_fund(code, currency, text, funds, series, today)
+        return None
+
     local = (
-        select_fund(cfg.local, cfg.origin, cfg.local_csv, funds, series, today)
-        if not loan and cfg.local_mode == "fund"
-        else None
+        None if loan else holding(cfg.local_mode, cfg.local, cfg.origin, cfg.local_csv)
     )
-    foreign = (
-        select_fund(
-            cfg.foreign, cfg.target, cfg.target_csv or cfg.usd_csv, funds, series, today
-        )
-        if cfg.mode == "fund"
-        else None
-    )
+    foreign = holding(cfg.mode, cfg.foreign, cfg.target, cfg.target_csv or cfg.usd_csv)
     first, last = min(quotes), min(max(quotes), today)
     for product in (local, foreign):
         if not product:
             continue
-        rate = product["kind"] == "rate"
+        # An observation usable at the start of the final accrual day
+        # supports settlement on the following day.
+        lag, extension = 0, 0
+        if product["kind"] in RATE_AGES:
+            lag, limit = RATE_AGES[product["kind"]]
+            extension = limit + 1
         first = max(
             first,
-            date.fromisoformat(product["rows"][0]["day"]) + (2 if rate else 0) * ONE,
+            date.fromisoformat(product["rows"][0]["day"]) + lag * ONE,
         )
         last = min(
             last,
-            date.fromisoformat(product["rows"][-1]["day"]) + (9 if rate else 0) * ONE,
+            date.fromisoformat(product["rows"][-1]["day"]) + extension * ONE,
         )
     if first >= last:
-        raise ValueError("汇率与所选基金没有足够的共同日期")
+        raise ValueError("汇率与所选收益数据没有足够的共同日期")
     if (last - first).days > 12000 or first.year < 1902 or last.year > 2198:
         raise ValueError("请将共同历史限制在 12000 天以内")
     calendar = eligible_days(first, last, cfg)

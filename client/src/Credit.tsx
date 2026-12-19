@@ -208,7 +208,8 @@ export function Credit({ m, go }: { m: Market; go: (s: string) => void }) {
           </div>
           <p>
             底色越深，利差在该评级、该期限的历史中越高。利差等于到期收益率减同期限
-            {base}收益率。横线表示缺少曲线，不插值。
+            {base}收益率。1、5、21
+            期分别按共同观测日回看。横线表示缺少曲线，不插值。
           </p>
         </Panel>
         <Panel
@@ -222,7 +223,10 @@ export function Credit({ m, go }: { m: Market; go: (s: string) => void }) {
             ["到期收益率", fmt(cell.rate, 4) + "%"],
             ["同期" + base, fmt(cell.ref, 4) + "%"],
             ...[1, 5, 21].map((n) => [
-              "较 " + n + " 期前",
+              "较 " +
+                n +
+                " 期前" +
+                (dates.at(-1 - n) ? " · " + dates.at(-1 - n) : ""),
               cell.move(n) == null ? "—" : signed(cell.move(n)!) + " bp",
             ]),
             [year + "利差分位", fmt(cell.rank, 1) + "%"],

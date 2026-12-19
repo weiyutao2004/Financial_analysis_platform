@@ -290,7 +290,11 @@ export function Funds(
           </p>
         )}
         <p>
-          点击基金查看走势。支持按币种导入逐日万份净收益和披露日，或导入含分红再投资的
+          无货基时，可在即期套息中手动选择
+          <button className="text" onClick={() => go("基准利率")}>
+            基准利率
+          </button>
+          估算收益。点击基金查看走势。支持按币种导入逐日万份净收益和披露日，或导入含分红再投资的
           <a href="/nav.csv" download>
             总回报指数模板
           </a>

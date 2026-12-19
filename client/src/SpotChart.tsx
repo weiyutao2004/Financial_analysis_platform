@@ -475,7 +475,7 @@ export function SpotChart({
       {visible && (
         <p className="spot-fund-hint">
           {mode === "annual"
-            ? "七日年化按观测日显示，缺值处断线。使用年化估算收益时，取计息日起点前 2 至 8 天内最近的观测。"
+            ? "基金七日年化按观测日显示，美元货基计息用起点前 2 至 8 天内最近的观测。基准利率显示当日可用的估算年率，缺值处断线。"
             : (funds.annual ? "" : "缺少可比较的年化数据，已显示累计收益。") +
               (funds.base
                 ? "自 " +

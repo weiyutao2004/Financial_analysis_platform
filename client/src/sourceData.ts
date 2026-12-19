@@ -1,6 +1,6 @@
 import type { Market } from "./common";
 
-export type Scope = "market" | "onshore" | "research" | "credit";
+export type Scope = "market" | "onshore" | "research" | "credit" | "benchmarks";
 export type Observation = [string, ...(string | number | undefined)[]];
 export type SourceData = { columns: string[]; rows: Observation[] };
 
@@ -14,6 +14,27 @@ function table(columns: string[], rows: Observation[]): SourceData {
 
 // Only use the selected snapshot. Never substitute another vendor's rows on an outage.
 export function sourceData(m: Market, scope: Scope, key: string): SourceData {
+  if (scope === "benchmarks") {
+    const data = m.benchmarks;
+    const sg = key === "SGD";
+    return table(
+      sg
+        ? ["币种", "SORA 年率（%）", "计息日", "日期口径", "来源"]
+        : ["币种", "政策年率（%）", "日期口径", "来源"],
+      Object.entries(data?.series[key] ?? {}).map(([d, rate]) =>
+        sg
+          ? [
+              d,
+              key,
+              rate,
+              data?.soraDates[d],
+              "公布日",
+              "MAS · Numbers.sg (CC BY 4.0)",
+            ]
+          : [d, key, rate, "观测日", "BIS · WS_CBPOL"],
+      ),
+    );
+  }
   if (scope === "market") {
     const fields: Record<string, string[]> = {
       monthly: ["10Y 月均收益率（%）"],
@@ -160,6 +181,7 @@ export function sourceCatalog(m: Market) {
     ["债券与汇率", m.reports],
     ["信用债", m.credit?.reports ?? {}],
     ["即期换汇", m.onshore?.reports ?? {}],
+    ["基准利率", m.benchmarks?.reports ?? {}],
     ["基金与期货", m.research?.reports ?? {}],
   ] as const;
   return [

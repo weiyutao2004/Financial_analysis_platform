@@ -1,3 +1,4 @@
+import { BenchmarkTable } from "./Benchmarks";
 import { CreditSources } from "./Credit";
 import { sourceCatalog } from "./sourceData";
 import { SourceActions } from "./SourceActions";
@@ -90,7 +91,9 @@ export function Overview({ m, go }: Props) {
           const data = days(m, k).slice(-28);
           const values = data.map((d) => m.series[k][d][i]);
           const fx = k === "fx";
-          const months = Object.keys(m.history).filter((d) => d < data.at(-1)!);
+          const months = Object.keys(m.history)
+            .filter((d) => d.slice(0, 7) < (data.at(-1) ?? "").slice(0, 7))
+            .sort();
           const points = fx
             ? months.map((d) => m.history[d][0]).concat(values.slice(-1))
             : values;
@@ -98,6 +101,7 @@ export function Overview({ m, go }: Props) {
             ? (points.at(-1)! / points.at(-2)! - 1) * 100
             : (values.at(-1)! - values.at(-2)!) * 100;
           const c = tone(diff);
+          const previousMonth = months.at(-1);
           return (
             <button
               className="card"
@@ -120,7 +124,14 @@ export function Overview({ m, go }: Props) {
                     <ArrowUpRight size={15} />
                   ))}
                 {signed(diff)}
-                {fx ? "%" : " bp"} <small>{fx ? "较前月末" : "较上期"}</small>
+                {fx ? "%" : " bp"}{" "}
+                <small>
+                  {fx
+                    ? previousMonth
+                      ? "较 " + previousMonth.slice(0, 7) + " 月末"
+                      : "缺少月末报价"
+                    : "较上期"}
+                </small>
               </div>
               <div className="spark">
                 <Chart
@@ -528,6 +539,7 @@ export function Sources({ m }: { m: Market }) {
       </Panel>
       <CreditSources m={m} />
       <OnshoreSources m={m} />
+      <BenchmarkTable m={m} />
       <ResearchSources m={m} />
       <Panel title="交叉核验">
         <table>

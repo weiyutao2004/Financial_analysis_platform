@@ -1,8 +1,9 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, type ReactNode } from "react";
 import * as charts from "echarts/core";
 import { CandlestickChart } from "echarts/charts";
-import { DataZoomComponent } from "echarts/components";
+import { DataZoomComponent, MarkLineComponent } from "echarts/components";
 import {
+  Metrics,
   Panel,
   Tabs,
   Export,
@@ -14,13 +15,15 @@ import {
   tone,
   type Market,
 } from "./common";
-import { aggregate, average, type Bar } from "./bars";
+import { aggregate, average, barExport, closeChange, type Bar } from "./bars";
 
-charts.use([CandlestickChart, DataZoomComponent]);
+charts.use([CandlestickChart, DataZoomComponent, MarkLineComponent]);
 const periods = [5, 10, 20, 60];
 const inks = ["#527be0", "#da9632", "#9d69cf", "#68868f"];
 export function PriceChart({
   decimals = 4,
+  children,
+  period,
   bars,
   unit,
   title,
@@ -28,6 +31,8 @@ export function PriceChart({
   ma,
 }: {
   decimals?: number;
+  children?: ReactNode;
+  period: string;
   bars: Bar[];
   unit: string;
   title: string;
@@ -35,6 +40,24 @@ export function PriceChart({
   ma: number[];
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [hover, setHover] = useState<number>();
+  const [pinned, setPinned] = useState<number>();
+  const selected = bars[pinned ?? hover ?? -1];
+  const last = bars.at(-1)!;
+  const yieldSeries = unit === "%";
+  const delta = (from?: Bar) => closeChange(from, last, yieldSeries);
+  const move = (v?: number) =>
+    v == null
+      ? "—"
+      : signed(v, yieldSeries ? 2 : 3) + (yieldSeries ? " bp" : "%");
+  const format = (v: number) => fmt(v, decimals) + unit;
+  const relative =
+    period === "月 K"
+      ? "较上月"
+      : period === "周 K"
+        ? "较上周"
+        : "较上一报价日";
+  const instance = useRef<charts.ECharts | null>(null);
   useEffect(() => {
     const chart = charts.init(ref.current!);
     const resize = new ResizeObserver(() => chart.resize());
@@ -55,7 +78,30 @@ export function PriceChart({
           ]
         : [],
     );
-    const format = (v: number) => fmt(v, decimals) + unit;
+    instance.current = chart;
+    // Resolve the actual category under the pointer even in empty space between
+    // a candle body and the axis. The converted index already includes dataZoom.
+    const indexAt = ({
+      offsetX,
+      offsetY,
+    }: {
+      offsetX: number;
+      offsetY: number;
+    }) => {
+      if (!chart.containPixel({ gridIndex: 0 }, [offsetX, offsetY])) return;
+      const i = Math.round(chart.convertFromPixel({ xAxisIndex: 0 }, offsetX));
+      if (bars[i]) return i;
+    };
+    chart.getZr().on("mousemove", (e) => {
+      const i = indexAt(e);
+      if (i != null) setHover(i);
+    });
+    chart.getZr().on("click", (e) => {
+      const i = indexAt(e);
+      if (i == null) return;
+      setHover(i);
+      setPinned((old) => (old === i ? undefined : i));
+    });
     const windowStart = Math.max(
       0,
       bars.length - (chart.getWidth() < 520 ? 30 : 76),
@@ -122,6 +168,8 @@ export function PriceChart({
                 ? ["MA" + p + "   " + format(averages[j][i]!)]
                 : [],
             ),
+            (yieldSeries ? "此期至最新变化  " : "此期至最新变动率  ") +
+              move(delta(b)),
             "观测数  " + b.count,
           ].join("\n");
         },
@@ -129,6 +177,7 @@ export function PriceChart({
       series: [
         candles
           ? {
+              id: "price",
               name: title,
               type: "candlestick",
               data: bars.map((b) => [b.open, b.close, b.low, b.high]),
@@ -142,6 +191,7 @@ export function PriceChart({
               },
             }
           : {
+              id: "price",
               name: title,
               type: "line",
               data: bars.map((b) => b.close),
@@ -153,16 +203,95 @@ export function PriceChart({
     });
     return () => {
       resize.disconnect();
+      instance.current = null;
       chart.dispose();
     };
-  }, [JSON.stringify([bars, show, ma, title, decimals])]);
+  }, [bars, show, ma, title, decimals, unit]);
+  useEffect(() => {
+    instance.current?.setOption({
+      series: [
+        {
+          id: "price",
+          markLine: {
+            silent: true,
+            animation: false,
+            symbol: "none",
+            label: { show: false },
+            lineStyle: { color: "#127a75", type: "dashed" },
+            data: pinned == null ? [] : [{ xAxis: pinned }],
+          },
+        },
+      ],
+    });
+  }, [pinned, bars, show, ma]);
+  const current = selected ?? last;
   return (
-    <div
-      className="candle"
-      ref={ref}
-      role="img"
-      aria-label={title + " " + show}
-    />
+    <>
+      <Metrics
+        items={[
+          ["最新收值 · " + last.end, format(last.close)],
+          [relative + "收值", move(delta(bars.at(-2)))],
+          [
+            selected
+              ? (pinned != null ? "已锁定" : "选中") + " · " + selected.end
+              : "选中收值",
+            selected ? format(selected.close) : "—",
+          ],
+          [
+            (pinned != null ? "锁定日" : "选中") +
+              (yieldSeries ? "至最新变化" : "至最新变动率"),
+            <span className={tone(delta(selected) ?? 0)}>
+              {move(selected ? delta(selected) : undefined)}
+            </span>,
+          ],
+        ]}
+      />
+      <div className="bar-readout">
+        <span>
+          {pinned != null
+            ? "已锁定 · 点击其他位置可改选"
+            : "移动鼠标查看变动，点击锁定起点"}
+        </span>
+        {children}
+        <button
+          className="text"
+          disabled={pinned == null && hover == null}
+          onClick={() => {
+            setHover(undefined);
+            setPinned(undefined);
+          }}
+        >
+          重置选择
+        </button>
+      </div>
+      {show === "K 线" && (
+        <div className="bar-values">
+          <span>
+            {current.start === current.end
+              ? current.end
+              : current.start + " 至 " + current.end}
+          </span>
+          {(
+            [
+              ["开", current.open],
+              ["高", current.high],
+              ["低", current.low],
+              ["收", current.close],
+            ] as const
+          ).map(([key, v]) => (
+            <span key={key}>
+              {key} <b>{format(v)}</b>
+            </span>
+          ))}
+        </div>
+      )}
+      <div
+        className="candle"
+        ref={ref}
+        role="img"
+        aria-label={title + " " + show}
+      />
+    </>
   );
 }
 
@@ -224,10 +353,6 @@ export function Candles({
       : asset + " · " + term + "Y";
   const bars = aggregate(raw, period),
     last = bars.at(-1);
-  const diff =
-    last && bars.length > 1
-      ? (last.close - bars.at(-2)!.close) * (fx ? 10000 : 100)
-      : undefined;
   return (
     <>
       <div className="toolbar">
@@ -272,18 +397,10 @@ export function Candles({
             {last && (
               <Export
                 onClick={() =>
-                  download(title.replace("/", "-") + " " + period, [
-                    ["起始", "截止", "开", "高", "低", "收", "样本数"],
-                    ...bars.map((b) => [
-                      b.start,
-                      b.end,
-                      b.open,
-                      b.high,
-                      b.low,
-                      b.close,
-                      b.count,
-                    ]),
-                  ])
+                  download(
+                    title.replace("/", "-") + " " + period,
+                    barExport(bars, !fx),
+                  )
                 }
               />
             )}
@@ -292,31 +409,15 @@ export function Candles({
       >
         {last ? (
           <>
-            <div className="ohlc">
-              <div>
-                <small>末期收值 · {last.end}</small>
-                <strong>
-                  {fmt(last.close, 4)}
-                  {!fx && "%"}
-                </strong>
-                {diff != null && (
-                  <span className={tone(diff)}>
-                    {signed(diff)} {fx ? "点" : "bp"} 较上期
-                  </span>
-                )}
-              </div>
-              {(
-                [
-                  ["开", last.open],
-                  ["高", last.high],
-                  ["低", last.low],
-                ] as const
-              ).map(([n, v]) => (
-                <div key={n}>
-                  <small>{n}</small>
-                  <b>{fmt(v, 4)}</b>
-                </div>
-              ))}
+            <PriceChart
+              key={title + period + view}
+              period={period}
+              bars={bars}
+              title={title}
+              unit={fx ? "" : "%"}
+              ma={ma}
+              show={view}
+            >
               <div className="tools">
                 {periods.map((p, i) => (
                   <button
@@ -338,19 +439,12 @@ export function Candles({
                   </button>
                 ))}
               </div>
-            </div>
-            <PriceChart
-              bars={bars}
-              title={title}
-              unit={fx ? "" : "%"}
-              ma={ma}
-              show={view}
-            />
+            </PriceChart>
             <p>
               {futures
-                ? "新交所历史档案。日 K 取原始时间标记至 23:00 的盘中样本，不代表交易所完整日线。每点为 0.0001。"
+                ? "新交所历史档案。日 K 取原始时间标记至 23:00 的盘中样本，不代表交易所完整日线。以该合约最后观测为比较终点。"
                 : spot
-                  ? "取 CNH/USD 档案同日 23:00 标记的倒数，按自然周或月汇总。每点为 0.0001。"
+                  ? "取 CNH/USD 档案同日 23:00 标记的倒数，按自然周或月汇总。"
                   : "由日终收益率按自然周或月聚合，红涨绿跌表示收益率方向。首尾区间可能不完整。"}{" "}
               共 {bars.length} 期，拖动下方滑块缩放。
             </p>

@@ -41,3 +41,49 @@ export function average(rows: Bar[], period: number) {
         period,
   );
 }
+
+// Changes are based on bar closes, including a possibly incomplete last period.
+export function closeChange(
+  base: Bar | undefined,
+  latest: Bar | undefined,
+  yieldSeries = false,
+) {
+  if (
+    !base ||
+    !latest ||
+    !Number.isFinite(base.close) ||
+    !Number.isFinite(latest.close)
+  )
+    return;
+  if (yieldSeries) return (latest.close - base.close) * 100;
+  if (base.close <= 0) return;
+  return (latest.close / base.close - 1) * 100;
+}
+
+export function barExport(bars: Bar[], yieldSeries = false) {
+  const last = bars.at(-1);
+  return [
+    [
+      "起始",
+      "截止",
+      "开",
+      "高",
+      "低",
+      "收",
+      "观测数",
+      "比较截止日",
+      yieldSeries ? "至最新变化 bp" : "至最新变动率 %",
+    ],
+    ...bars.map((b) => [
+      b.start,
+      b.end,
+      b.open,
+      b.high,
+      b.low,
+      b.close,
+      b.count,
+      last?.end,
+      closeChange(b, last, yieldSeries),
+    ]),
+  ];
+}

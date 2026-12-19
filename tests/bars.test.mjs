@@ -1,7 +1,12 @@
 // Run with Node.js 24 or node --experimental-strip-types on recent Node.js 22.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { aggregate, average } from "../client/src/bars.ts";
+import {
+  aggregate,
+  average,
+  barExport,
+  closeChange,
+} from "../client/src/bars.ts";
 
 const daily = (day, value) => ({
   start: day,
@@ -47,4 +52,36 @@ test("sampled intraday high and low survive rollup", () => {
     { ...data[0], end: data[1].end, close: 7.2, count: 10 },
   ]);
   assert.deepEqual(aggregate([], "周 K"), []);
+});
+
+test("comparison uses closes of the selected and latest aggregated bars", () => {
+  const series = [
+    daily("2025-01-14", 200),
+    daily("2025-01-30", 100),
+    daily("2025-02-03", 125),
+    daily("2025-02-11", 120),
+    daily("2025-02-12", 150),
+  ];
+  const week = aggregate(series, "周 K");
+  const month = aggregate(series, "月 K");
+  assert.equal(closeChange(series.at(-2), series.at(-1)), 25);
+  assert.ok(Math.abs(closeChange(week.at(-2), week.at(-1)) - 20) < 1e-10);
+  assert.equal(closeChange(month.at(-2), month.at(-1)), 50);
+  assert.equal(closeChange(month.at(-1), month.at(-1)), 0);
+  assert.equal(closeChange(undefined, month.at(-1)), undefined);
+  assert.equal(closeChange(daily("2025-01-01", 0), series[1]), undefined);
+  const exportRows = barExport(month);
+  assert.deepEqual(exportRows[1].slice(-2), ["2025-02-12", 50]);
+  assert.equal(exportRows[2].at(-1), 0);
+});
+
+test("yield changes across zero are measured in basis points", () => {
+  const rows = [
+    daily("2024-01-31", -0.5),
+    daily("2024-02-29", 0),
+    daily("2024-03-07", 0.25),
+  ];
+  assert.equal(closeChange(rows[0], rows[2], true), 75);
+  assert.equal(closeChange(rows[1], rows[2], true), 25);
+  assert.equal(barExport(rows, true)[0].at(-1), "至最新变化 bp");
 });
