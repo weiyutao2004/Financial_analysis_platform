@@ -30,6 +30,7 @@ import "./style.css";
 
 import "./desk.css";
 import { Advisor, ModelSettings, type Launch } from "./Advisor";
+import { Training } from "./Training";
 import { LiveDesk } from "./LiveDesk";
 import { Trading } from "./Trading";
 
@@ -58,14 +59,14 @@ const personal = [
     ["即期换汇", "外汇套息", "期货回测", "债券库", "单券定价", "组合风险"],
   ],
   ["决策助手", Bot, ["研究助手", "历史决策"]],
-  ["模拟交易", Wallet, ["盘中模拟", "个人模拟盘"]],
+  ["模拟交易", Wallet, ["盘中模拟", "历史模拟", "个人模拟盘"]],
   ["数据中心", Database, ["数据源"]],
   ["我的模型", Settings2, ["模型设置"]],
 ] as const;
 const administration = [
   "管理后台",
   ShieldCheck,
-  ["公共数据维护", "行情接入", "账户信息"],
+  ["公共数据维护", "行情接入", "账户管理", "邀请码管理"],
 ] as const;
 const labels: Record<string, string> = {
   外汇套息: "远期情景",
@@ -113,7 +114,16 @@ function App({
   const [fund, choose] = useState("");
   const [charts, setCharts] = useState({ bonds: "", futures: "" });
   const [session, update] = useState(empty);
-  const [active, setActive] = useState<string>(nav[0][2][0]);
+  const [active, setActive] = useState<string>(() => {
+    try {
+      if (
+        user.role !== "admin" &&
+        sessionStorage.getItem(user.session + "-training-view")
+      )
+        return "历史模拟";
+    } catch {}
+    return nav[0][2][0];
+  });
   const [history, visit] = useState<string[]>([]);
   const [watch, setWatch] = useState<Pair[]>(() =>
     initialWatch(user.prefs.watch),
@@ -162,7 +172,8 @@ function App({
     }
   }
   useEffect(() => {
-    load();
+    if (active !== "历史模拟") load();
+    else setBusy(false);
     if (user.role !== "admin")
       api<Book>("book")
         .then(setBook)
@@ -175,6 +186,13 @@ function App({
     }
   }, [status]);
   const go = (page: string) => {
+    try {
+      if (page === "历史模拟")
+        sessionStorage.setItem(user.session + "-training-view", "1");
+      else sessionStorage.removeItem(user.session + "-training-view");
+    } catch {}
+    if (active === "历史模拟" && !market && page !== "历史模拟" && !busy)
+      void load();
     setActive(page);
     visit((h) => [page, ...h.filter((x) => x !== page)]);
     window.scrollTo(0, 0);
@@ -245,6 +263,7 @@ function App({
     );
   const adminPage = nav[group][0] === "管理后台";
   const live = active === "盘中模拟";
+  const training = active === "历史模拟";
   const old = market && market.id !== market.versions[0].id;
   const props = { book, save, edit, notify };
   return (
@@ -275,7 +294,16 @@ function App({
             ))}
           </nav>
           <span className="connection">
-            {tr(live ? "盘中服务" : market ? "已连接" : "等待数据")}　·　v0.9.0
+            {tr(
+              training
+                ? "历史模拟"
+                : live
+                  ? "盘中服务"
+                  : market
+                    ? "已连接"
+                    : "等待数据",
+            )}
+            　·　v0.10.0
           </span>
         </div>
       </div>
@@ -296,7 +324,7 @@ function App({
               </button>
             ))}
           </div>
-          {adminPage ? null : live ? (
+          {adminPage || training ? null : live ? (
             <span className="muted">OANDA Practice · 独立行情</span>
           ) : (
             <div className="tools">
@@ -340,12 +368,14 @@ function App({
               busy={busy}
             />
           )}
+          {training && <Training snapshot={market?.id} />}
           {live && (
             <div className="stack">
               <LiveDesk />
             </div>
           )}
-          {!live &&
+          {!training &&
+            !live &&
             !adminPage &&
             market &&
             (problem || old || market.checks.some((c) => !c.ok) || stale) && (
@@ -356,7 +386,7 @@ function App({
                 查看数据源与更新状态
               </button>
             )}
-          {market && !adminPage && !live && market.revision && (
+          {market && !training && !adminPage && !live && market.revision && (
             <div className="strategy-info">
               {tr("修订快照")} #{market.id} ·{" "}
               {market.revision.dataset || "#" + market.revision.restore} ·{" "}
@@ -527,7 +557,7 @@ function App({
                 );
               })}
             </div>
-          ) : live || adminPage ? null : (
+          ) : live || adminPage || training ? null : (
             <div className="empty">
               <Database size={32} />
               <h2>{busy ? "正在读取行情…" : "尚无行情快照"}</h2>

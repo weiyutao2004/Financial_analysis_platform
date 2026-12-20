@@ -16,6 +16,7 @@ from pydantic import Field, SecretStr
 
 from . import accounts, credit, market, oanda, onshore, research, store
 from .analytics import Input
+from .portfolio import convertible
 
 router = APIRouter(prefix="/api/admin")
 refresh_lock = Lock()
@@ -271,9 +272,11 @@ async def configure(body: Connection, request: Request):
             with feed.lock:
                 if feed.cfg and not fresh:
                     raise HTTPException(409, "尚无新鲜报价，保留原配置")
+                routes = {s: {"bid": 1.0, "ask": 1.0, "active": True} for s in symbols}
                 if any(
-                    book["position"] and book["config"]["symbol"] not in symbols
+                    not convertible(p["symbol"], book["config"]["currency"], routes)
                     for _, book in feed.ledger.books.values()
+                    for p in book["positions"]
                 ):
                     raise HTTPException(409, "仍有未平仓头寸依赖原订阅，无法移除")
                 save_config(cfg)

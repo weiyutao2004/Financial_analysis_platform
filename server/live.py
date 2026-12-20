@@ -198,9 +198,12 @@ class Feed:
                     self.rev[s] += 1
                 data[stamp] = update_bar(existing, q)
                 self.trim(s)
-            self.ledger.on_price(q, now, gap)
             self.quotes[s] = q
             self.ready.add(s)
+            self.ledger.on_price(q, now, gap, self.fresh(now))
+
+    def fresh(self, now):
+        return {k: v for k, v in self.quotes.items() if self.prices_ok(k, now)}
 
     def status(self, owner, now=None):
         with self.lock:
@@ -240,17 +243,15 @@ class Feed:
                 ]
                 if self.cfg
                 else [],
-                "accounts": self.ledger.accounts(owner),
+                "accounts": self.ledger.accounts(owner, self.fresh(now)),
             }
 
     def place(self, owner, ident, cmd):
         with self.lock:
-            a = self.ledger.require(owner, ident)
+            self.ledger.require(owner, ident)
             now = time()
-            if not self.prices_ok(a["config"]["symbol"], now):
-                raise ValueError("当前无新鲜的可交易双边报价")
             self.ledger.expire(now)
-            self.ledger.queue(owner, ident, cmd, now)
+            self.ledger.queue(owner, ident, cmd, now, self.fresh(now))
 
     async def backfill(self, api):
         deep = set(api.pairs)
@@ -312,6 +313,12 @@ def history(symbol: str, request: Request):
 def create(cfg: intraday.Setup, request: Request):
     feed = request.app.state.feed
     with feed.lock:
+        if not cfg.symbol:
+            cfg.symbol = next(iter(feed.pairs), "")
+        if cfg.currency and cfg.currency not in {
+            ccy for s in feed.pairs for ccy in s.split("_")
+        }:
+            raise HTTPException(422, "请选择已订阅的结算币种")
         if cfg.symbol not in feed.pairs:
             raise HTTPException(422, "请选择账户已支持的货币对")
         return {"id": feed.ledger.add(request.state.user, cfg)}

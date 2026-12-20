@@ -7,6 +7,7 @@ import secrets
 import threading
 from collections import deque
 from datetime import UTC, datetime
+from hashlib import sha256
 from time import time
 from typing import Literal
 
@@ -51,6 +52,28 @@ invites = Table(
     Column("code", String, primary_key=True),
     Column("expires", Integer, nullable=False),
 )
+receipts = Table(
+    "invite_records",
+    store.schema,
+    Column("ident", String, primary_key=True),
+    Column("digest", String, unique=True, nullable=False),
+    Column("suffix", String),
+    Column("issuer", String),
+    Column("created", Integer),
+    Column("expires", Integer, nullable=False),
+    Column("used", Integer),
+    Column("member", String),
+    Column("revoked", Integer),
+)
+audit = Table(
+    "account_events",
+    store.schema,
+    Column("id", Integer, primary_key=True),
+    Column("event", String),
+    Column("actor", String),
+    Column("target", String),
+    Column("stamp", Integer),
+)
 bootstrap = None
 
 
@@ -76,6 +99,13 @@ def now():
 def any_user():
     with store.engine.connect() as db:
         return db.scalar(select(users.c.uid).limit(1)) is not None
+
+
+def claimed(owner):
+    # A legacy owner can be attached to a login. Its old local credentials
+    # must then stop working even if BOND_USERS was left configured.
+    with store.engine.connect() as db:
+        return db.scalar(select(users.c.uid).where(users.c.uid == owner)) is not None
 
 
 def setup():
@@ -173,11 +203,15 @@ def limit():
 def data(user):
     with store.engine.connect() as db:
         prefs = db.scalar(select(users.c.prefs).where(users.c.uid == user["uid"]))
+        paused = db.scalar(
+            select(store.pauses.c.deadline).where(store.pauses.c.owner == user["uid"])
+        )
     return {
         "login": user["login"],
         "role": user["role"],
         "session": user["id"],
         "prefs": prefs or {},
+        "paused": paused is not None,
     }
 
 
@@ -213,18 +247,22 @@ def _login(body, request, response, ticket):
                 and not db.scalar(select(users.c.uid).limit(1))
             )
             if not init:
-                from hashlib import sha256
-
-                used = db.execute(
-                    invites.delete().where(
-                        invites.c.code == sha256(code.encode()).hexdigest(),
-                        invites.c.expires > time(),
-                    )
+                digest = sha256(code.encode()).hexdigest()
+                expiry = db.scalar(
+                    select(invites.c.expires).where(invites.c.code == digest)
                 )
-                if used.rowcount != 1:
+                if (
+                    expiry is None
+                    or db.execute(
+                        invites.delete().where(
+                            invites.c.code == digest, invites.c.expires > time()
+                        )
+                    ).rowcount
+                    != 1
+                ):
                     raise invalid
             try:
-                create(
+                created_uid = create(
                     db,
                     body,
                     "both" if init else "user",
@@ -234,10 +272,21 @@ def _login(body, request, response, ticket):
                 raise HTTPException(409, "账号已被使用") from None
             if init:
                 bootstrap = None
+            else:
+                receipt(db, digest, expiry)
+                db.execute(
+                    update(receipts)
+                    .where(receipts.c.digest == digest)
+                    .values(used=int(time()), member=created_uid)
+                )
         r = db.execute(select(users).where(users.c.login == body.login)).first()
         if (
             not verify(r.password if r else dummy, body.password.get_secret_value())
             or not r
+        ):
+            raise invalid
+        if db.scalar(
+            select(store.pauses.c.deadline).where(store.pauses.c.owner == r.uid)
         ):
             raise invalid
         fields = {"seen": now()}
@@ -348,6 +397,267 @@ def profiles():
         )
 
 
+def receipt(db, digest, expiry, issuer=None, suffix=None):
+    if not db.scalar(select(receipts.c.ident).where(receipts.c.digest == digest)):
+        db.execute(
+            insert(receipts).values(
+                ident=secrets.token_hex(10),
+                digest=digest,
+                expires=expiry,
+                created=int(time()) if issuer else None,
+                issuer=issuer,
+                suffix=suffix,
+            )
+        )
+
+
+def issue(db, hours, issuer):
+    token = secrets.token_urlsafe(24)
+    digest = sha256(token.encode()).hexdigest()
+    expiry = int(time()) + hours * 3600
+    db.execute(insert(invites).values(code=digest, expires=expiry))
+    receipt(db, digest, expiry, issuer, token[-4:])
+    return token
+
+
+class Invitation(Input):
+    hours: int = Field(24, strict=True, ge=1, le=720)
+
+
+@router.post("/admin/invites")
+def issue_invite(body: Invitation, request: Request):
+    issuer = identify(request)
+    if not issuer:
+        raise HTTPException(401, "请登录")
+    with store.engine.begin() as db:
+        return {"code": issue(db, body.hours, issuer["login"])}
+
+
+@router.get("/admin/invites")
+def list_invites():
+    with auth_lock, store.engine.begin() as db:
+        for row in db.execute(
+            select(invites).where(invites.c.code.not_in(select(receipts.c.digest)))
+        ).all():
+            receipt(db, row.code, row.expires)
+        rows = db.execute(
+            select(receipts, users.c.login)
+            .outerjoin(users, receipts.c.member == users.c.uid)
+            .order_by(receipts.c.created.desc().nullslast(), receipts.c.ident)
+        ).all()
+        return [
+            {
+                "id": r.ident,
+                "suffix": r.suffix,
+                "issuer": r.issuer,
+                "created": r.created,
+                "expires": r.expires,
+                "used": r.used,
+                "login": r.login,
+                "revoked": r.revoked,
+                "status": "used"
+                if r.used
+                else "revoked"
+                if r.revoked
+                else "expired"
+                if r.expires <= time()
+                else "active",
+            }
+            for r in rows
+        ]
+
+
+@router.post("/admin/invites/{ident}/revoke")
+def revoke(ident: str):
+    with auth_lock, store.engine.begin() as db:
+        selected = receipts.c.ident == ident
+        digest = db.scalar(select(receipts.c.digest).where(selected))
+        if (
+            not digest
+            or not db.execute(
+                invites.delete().where(
+                    invites.c.code == digest, invites.c.expires > time()
+                )
+            ).rowcount
+        ):
+            raise HTTPException(409, "该邀请码已失效")
+        db.execute(update(receipts).where(selected).values(revoked=int(time())))
+    return {"ok": True}
+
+
+@router.get("/admin/members")
+def members():
+    with store.engine.connect() as db:
+        return (
+            db.execute(
+                select(
+                    users.c.login,
+                    users.c.created,
+                    users.c.seen,
+                    store.pauses.c.deadline,
+                )
+                .outerjoin(store.pauses, users.c.uid == store.pauses.c.owner)
+                .where(users.c.role == "user")
+                .order_by(users.c.login)
+            )
+            .mappings()
+            .all()
+        )
+
+
+class Confirm(BaseModel, extra="forbid"):
+    login: str = Field(min_length=2, max_length=40)
+    created: str | None = None
+    password: SecretStr = Field(min_length=1, max_length=160)
+    otp: str = Field(default="", max_length=6)
+    restore: bool = False
+
+
+def recheck(db, request, body):
+    if not identify(request):
+        raise HTTPException(401, "请登录")
+    actor = db.execute(select(users).where(users.c.uid == request.state.user)).one()
+    ticket = limit()
+    error = HTTPException(403, "密码或动态验证码不正确")
+    if not verify(actor.password, body.password.get_secret_value()):
+        raise error
+    if actor.otp:
+        counter = int(time() // 30)
+        if (actor.last_code or 0) >= counter or not pyotp.TOTP(
+            vault().decrypt(actor.otp.encode()).decode()
+        ).verify(body.otp):
+            raise error
+        db.execute(
+            update(users).where(users.c.uid == actor.uid).values(last_code=counter)
+        )
+    with lock:
+        if ticket in attempts:
+            attempts.remove(ticket)
+    return actor
+
+
+# The service is single-process. Do not race an in-flight private write (e.g. model reply).
+writing = {}
+
+
+def event(db, name, actor, target):
+    db.execute(
+        insert(audit).values(
+            event=name,
+            actor=actor if actor != target else "self",
+            target=sha256(target.encode()).hexdigest(),
+            stamp=int(time()),
+        )
+    )
+
+
+def lifecycle(body, request, personal):
+    feed = request.app.state.feed
+    pauses = store.pauses
+    with auth_lock:
+        with store.engine.begin() as db:
+            actor = recheck(db, request, body)
+            r = db.execute(
+                select(users).where(users.c.login == body.login, users.c.role == "user")
+            ).first()
+            if (
+                not r
+                or (personal and (r.uid != actor.uid or body.restore))
+                or (not personal and (actor.uid == r.uid or body.created != r.created))
+            ):
+                raise HTTPException(403, "只能操作指定的普通账户")
+            uid = r.uid
+            own = pauses.c.owner == uid
+            deadline = db.scalar(select(pauses.c.deadline).where(own))
+            if body.restore and (not deadline or deadline <= time()):
+                raise HTTPException(409, "不在恢复期内")
+            if not body.restore and deadline:
+                raise HTTPException(409, "已在注销中")
+        with feed.lock:
+            with lock:
+                if writing.get(uid):
+                    raise HTTPException(409, "账户正在处理请求，请稍后重试")
+                for key, s in list(sessions.items()):
+                    if s["uid"] == uid:
+                        forget(key)
+            with store.engine.begin() as db:
+                if body.restore:
+                    db.execute(update(pauses).where(own).values(deadline=0))
+                    event(db, "restore", actor.uid, uid)
+                else:
+                    db.execute(pauses.delete().where(own))
+                    db.execute(
+                        insert(pauses).values(
+                            owner=uid, deadline=int(time()) + 7 * 86400
+                        )
+                    )
+                    event(db, "close", actor.uid, uid)
+            feed.ledger.freeze(uid)
+    return {"ok": True}
+
+
+@router.post("/admin/members")
+def manage_user(body: Confirm, request: Request):
+    return lifecycle(body, request, False)
+
+
+@router.post("/close-account")
+def close_account(body: Confirm, request: Request, response: Response):
+    lifecycle(body, request, True)
+    return logout(request, response)
+
+
+@router.post("/resume")
+def resume(request: Request):
+    uid = request.state.user
+    feed = request.app.state.feed
+    with auth_lock, feed.lock:
+        if not identify(request):
+            raise HTTPException(401, "请登录")
+        with store.engine.begin() as db:
+            if not db.execute(
+                store.pauses.delete().where(
+                    store.pauses.c.owner == uid, store.pauses.c.deadline == 0
+                )
+            ).rowcount:
+                raise HTTPException(409, "账户状态已变化")
+            event(db, "resume", uid, uid)
+        feed.ledger.frozen.discard(uid)
+    return {"ok": True}
+
+
+def purge(feed):
+    from . import intraday, training
+
+    p = store.pauses
+    with auth_lock, feed.lock, store.engine.begin() as db:
+        due = db.scalars(
+            select(p.c.owner).where(p.c.deadline > 0, p.c.deadline <= time())
+        ).all()
+        for uid in due:
+            ledgers = intraday.books
+            owned = select(ledgers.c.id).where(ledgers.c.owner == uid)
+            for table in (intraday.deals, intraday.equity_minutes):
+                db.execute(table.delete().where(table.c.book.in_(owned)))
+            for table in (
+                ledgers,
+                store.simulations,
+                store.research_log,
+                training.games,
+            ):
+                db.execute(table.delete().where(table.c.owner == uid))
+            db.execute(store.books.delete().where(store.books.c.name == uid))
+            db.execute(
+                update(receipts).where(receipts.c.member == uid).values(member=None)
+            )
+            db.execute(users.delete().where(users.c.uid == uid, users.c.role == "user"))
+            db.execute(p.delete().where(p.c.owner == uid))
+            event(db, "purge", uid, uid)
+    for uid in due:
+        with feed.lock:
+            feed.ledger.drop(uid)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Manage platform logins on the server")
     parser.add_argument("action", choices=["create", "invite", "key", "reset"])
@@ -363,15 +673,8 @@ def main():
         return
     store.schema.create_all(store.engine)
     if args.action == "invite":
-        from hashlib import sha256
-
-        code = secrets.token_urlsafe(24)
         with store.engine.begin() as db:
-            db.execute(
-                insert(invites).values(
-                    code=sha256(code.encode()).hexdigest(), expires=int(time()) + 86400
-                )
-            )
+            code = issue(db, 24, "CLI")
         print("普通用户邀请码（单次有效，24 小时内使用）", code)
         return
     if not args.login:

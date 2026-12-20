@@ -2,6 +2,7 @@ import asyncio
 import csv
 import io
 import json
+import logging
 import os
 import secrets
 from contextlib import asynccontextmanager
@@ -25,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
-from . import accounts, backtest, fund_rates, onshore, spot, store
+from . import accounts, backtest, fund_rates, onshore, spot, store, training
 from .admin import refresh_lock
 from .admin import router as admin_router
 from .analytics import Bond, Book, Carry, analyze, carry, model_bonds, price
@@ -42,6 +43,12 @@ async def expire_sessions():
     while True:
         await asyncio.sleep(30)
         accounts.cleanup()
+        try:
+            await asyncio.to_thread(accounts.purge, app.state.feed)
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Account cleanup failed. Retrying on next sweep."
+            )
 
 
 @asynccontextmanager
@@ -50,6 +57,7 @@ async def lifespan(app):
     if accounts.PUBLIC:
         accounts.setup()
     app.state.feed = Feed()
+    accounts.purge(app.state.feed)
     app.state.feed.start()
     sweep = asyncio.create_task(expire_sessions())
     try:
@@ -87,6 +95,7 @@ def identity(request):
             scheme.lower() == "basic"
             and pwd
             and secrets.compare_digest(users[user]["password"].encode(), pwd.encode())
+            and not accounts.claimed(user)
         ):
             return user
     except (ValueError, KeyError, UnicodeError):
@@ -147,12 +156,14 @@ def authorize(request):
         cfg = users[user]
         if (
             admin
+            or path in ("/api/close-account", "/api/resume")
             or path in ("/api/preferences", "/api/password", "/api/logout")
             or (
                 write
                 and cfg.get("readonly")
                 and (
-                    path == "/api/book" or path.startswith(("/api/lab/", "/api/live/"))
+                    path in ("/api/book", "/api/training")
+                    or path.startswith(("/api/lab/", "/api/live/", "/api/training/"))
                 )
             )
         ):
@@ -165,11 +176,39 @@ def authorize(request):
 @app.middleware("http")
 async def access(request: Request, call_next):
     error = authorize(request)
-    response = (
-        JSONResponse({"detail": error[1]}, error[0])
-        if error
-        else await call_next(request)
-    )
+    path = request.scope["path"].rstrip("/")
+    uid = getattr(request.state, "user", None)
+    writing = False
+    if uid and not error:
+        feed = request.app.state.feed
+        with accounts.lock:
+            if isinstance(request.state.model_scope, tuple) and not accounts.identify(
+                request
+            ):
+                error = 401, "请登录"
+            elif uid in feed.ledger.frozen and path not in (
+                "/api/resume",
+                "/api/close-account",
+                "/api/logout",
+                "/api/session/check",
+                "/api/password",
+            ):
+                error = 403, "请先恢复个人账本"
+            elif request.method not in ("GET", "HEAD") and path != "/api/close-account":
+                accounts.writing[uid] = accounts.writing.get(uid, 0) + 1
+                writing = True
+    try:
+        response = (
+            JSONResponse({"detail": error[1]}, error[0])
+            if error
+            else await call_next(request)
+        )
+    finally:
+        if writing:
+            with accounts.lock:
+                accounts.writing[uid] -= 1
+                if not accounts.writing[uid]:
+                    del accounts.writing[uid]
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -179,6 +218,7 @@ async def access(request: Request, call_next):
 
 
 app.include_router(accounts.router)
+app.include_router(training.router)
 app.include_router(admin_router)
 
 
@@ -371,11 +411,16 @@ async def live_socket(ws: WebSocket):
     ):
         await ws.close(code=1008)
         return
+    if user in ws.app.state.feed.ledger.frozen:
+        await ws.close(code=1008)
+        return
     await ws.accept()
     try:
         while True:
             message = await asyncio.to_thread(ws.app.state.feed.status, user)
-            if item and accounts.identify(ws) is not item:
+            if user in ws.app.state.feed.ledger.frozen or (
+                item and accounts.identify(ws) is not item
+            ):
                 await ws.close(code=1008)
                 break
             await ws.send_json(message)

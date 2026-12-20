@@ -1,0 +1,528 @@
+"""Release exercises. Only synthetic quotes and disposable databases."""
+
+import json
+from copy import deepcopy
+from datetime import UTC, datetime
+from hashlib import sha256
+from time import time
+
+import pytest
+from sqlalchemy import insert, select, update
+from test_workspaces import PWD, sign
+
+from server import (
+    accounts,
+    advisor,
+    intraday,
+    live,
+    main,
+    paper,
+    portfolio,
+    store,
+    training,
+)
+
+pytest_plugins = ("test_workspaces",)
+
+
+def test_invite_lifecycle_and_migration(site):
+    c, new = site
+    ops = new("admin")
+    base = "/api/admin/invites"
+    alice = new("alice")
+    for method in ("get", "post"):
+        assert getattr(alice, method)(base).status_code == 403
+    with store.engine.begin() as db:
+        db.execute(
+            insert(accounts.invites),
+            [
+                {"code": sha256(k.encode()).hexdigest(), "expires": int(time()) + s}
+                for k, s in [("old", 100), ("expired", -100)]
+            ],
+        )
+    assert {r["status"] for r in ops.get(base).json()} == {"active", "expired"}
+    assert ops.post(base, json={"hours": 0}).status_code == 422
+    code = ops.post(base, json={"hours": 72}).json()["code"]
+    rows = ops.get(base)
+    assert code not in rows.text and sha256(code.encode()).hexdigest() not in rows.text
+    r = next(r for r in rows.json() if r["suffix"] == code[-4:])
+    assert r["issuer"] == "admin" and abs(r["expires"] - r["created"] - 72 * 3600) <= 1
+    path = base + "/" + r["id"] + "/revoke"
+    assert alice.post(path).status_code == 403
+    assert ops.post(path).is_success and ops.post(path).status_code == 409
+    for denied in (code, "expired"):
+        assert (
+            c.post(
+                "/api/login", json={"login": "member", "password": PWD, "code": denied}
+            ).status_code
+            == 401
+        )
+    assert (
+        c.post(
+            "/api/login", json={"login": "alice", "password": PWD, "code": "old"}
+        ).status_code
+        == 409
+    )
+    assert sign(c, "member", code="old")["role"] == "user"
+    row = next(r for r in ops.get(base).json() if r["status"] == "used")
+    assert row["login"] == "member" and row["used"]
+    assert ops.post(base + "/" + row["id"] + "/revoke").status_code == 409
+
+
+def prices(feed, monkeypatch):
+    feed.discover(
+        {
+            s: {"digits": 5, "pip": 0.0001}
+            for s in ["EUR_USD", "USD_JPY", "EUR_GBP", "GBP_USD", "AUD_CAD"]
+        }
+    )
+    t = [float(int(time()))]
+    monkeypatch.setattr(live, "time", lambda: t[0])
+
+    def tick(symbol, bid, ask, elapsed=0.1):
+        t[0] += elapsed
+        feed.ingest(
+            {
+                "ts": t[0],
+                "time": datetime.fromtimestamp(t[0], UTC).isoformat(
+                    timespec="microseconds"
+                ),
+                "symbol": symbol,
+                "bid": bid,
+                "ask": ask,
+                "active": True,
+            },
+            t[0],
+        )
+
+    tick("EUR_USD", 1.0998, 1.1)
+    tick("USD_JPY", 150, 150.02)
+    tick("EUR_GBP", 0.8500, 0.8502)
+    tick("GBP_USD", 1.25, 1.2504)
+    tick("AUD_CAD", 0.9, 0.9001)
+    return tick
+
+
+def book(c, **cfg):
+    res = c.post("/api/live/accounts", json={"currency": "USD", **cfg})
+    assert res.is_success, res.text
+    return res.json()["id"]
+
+
+def state(c):
+    return c.get("/api/live/status").json()["accounts"][0]
+
+
+def order(c, action, symbol, version=1, expected=200, ident=1, **kw):
+    data = {
+        "symbol": symbol,
+        "action": action,
+        "version": version,
+        "terms": {"leverage": 10},
+        **kw,
+    }
+    res = c.post("/api/live/accounts/" + str(ident), json=data)
+    assert res.status_code == expected, res.text
+
+
+def test_shared_equity_hedge_partials_and_restart(site, monkeypatch):
+    host, new = site
+    f = host.app.state.feed
+    a, b = new("alice"), new("bob")
+    tick = prices(f, monkeypatch)
+    book(a, initial=10000)
+    order(a, "long", "EUR_USD", lots=0.1)
+    tick("EUR_USD", 1.0998, 1.1)
+    order(a, "short", "USD_JPY", 2, lots=0.1)
+    tick("USD_JPY", 150, 150.02)
+    tick("EUR_USD", 1.112, 1.1122)
+    tick("USD_JPY", 150.88, 150.90)
+    s = state(a)
+    # 10k EUR x .012 USD = 120. 10k USD x -.9 JPY = -9000 JPY.
+    # Cover JPY liability by selling USD at the current bid.
+    assert s["margin"] == 1100 + 1000
+    assert [p["allocation"] for p in s["positions"]] == [11, 10]
+    assert s["positions"][1]["conversion"] == pytest.approx(1 / 150.88)
+    assert s["equity"] == 10120 - round(9000 / 150.88, 2)
+    assert s["free"] == s["equity"] - 2100
+    assert s["ratio"] == pytest.approx(s["equity"] / 21)
+    order(b, "close", "USD_JPY", 3, 404, ticket=2)
+    order(a, "short", "EUR_USD", 3, lots=0.05)
+    tick("EUR_USD", 1.112, 1.1122)
+    assert len(state(a)["positions"]) == 3
+    order(a, "close", "EUR_USD", 4, 409)
+    order(a, "close", "EUR_USD", 4, ticket=1, percent=50)
+    tick("EUR_USD", 1.112, 1.1122)
+    s = state(a)
+    assert s["balance"] == 10060 and s["margin"] == 550 + 1000 + 556
+    assert s["positions"][0]["units"] == 5000
+    assert s["positions"][2]["side"] == -1
+    assert s["equity"] == 10119 - round(9000 / 150.88, 2)
+    f.ledger = intraday.Ledger()
+    assert state(a)["equity"] == s["equity"]
+    assert state(a)["positions"] == s["positions"]
+    assert not b.get("/api/live/status").json()["accounts"]
+    assert a.get("/api/live/accounts/1/trades").json()[0]["symbol"] == "EUR_USD"
+
+
+def test_cross_rates_missing_routes_and_stale_legs(site, monkeypatch):
+    host, new = site
+    a = new("alice")
+    tick = prices(host.app.state.feed, monkeypatch)
+    book(a, maxLeverage=10, initial=2000)
+    order(a, "long", "AUD_CAD", expected=409)
+    order(a, "long", "EUR_GBP", expected=409, terms={"leverage": 12})
+    order(a, "long", "EUR_GBP", lots=0.1)
+    tick("EUR_GBP", 0.8500, 0.8502)
+    s = state(a)
+    assert s["margin"] == round(10000 * 0.8502 * 1.2504 / 10, 2)
+    assert s["floatPnl"] == -2.50
+    tick("EUR_GBP", 0.8602, 0.8604)
+    assert state(a)["floatPnl"] == 125
+    tick("GBP_USD", 1.26, 1.2605)
+    assert state(a)["floatPnl"] == 126
+    order(a, "short", "EUR_USD", 2, lots=0.2)
+    tick("EUR_USD", 1.1, 1.1002)
+    assert len(state(a)["positions"]) == 1 and "保证金" in state(a)["message"]
+    tick("EUR_GBP", 0.86, 0.8602, 6)
+    assert state(a)["stale"]
+    tick("USD_JPY", 151, 151.1)
+    order(a, "long", "USD_JPY", 2, 409, lots=0.01)
+    tick("EUR_USD", 1.1, 1.1002)
+    # An alternative GBP -> EUR -> USD route restores the mark.
+    assert state(a)["floatPnl"] == round(98 / 0.8602 * 1.1, 2)
+    tick("GBP_USD", 1.26, 1.2605)
+    assert not state(a)["stale"]
+    order(a, "short", "EUR_USD", 2, lots=0.01)
+    order(a, "cancel", "EUR_USD", 2)
+    tick("EUR_USD", 1.1, 1.1002)
+    assert len(state(a)["positions"]) == 1
+
+
+def test_cross_through_two_legs_and_both_sides():
+    quotes = {
+        "EUR_USD": {"active": True, "bid": 1.2, "ask": 1.21},
+        "USD_JPY": {"active": True, "bid": 150, "ask": 151},
+    }
+    assert portfolio.rate(quotes, "JPY", "EUR") == pytest.approx(1 / 151 / 1.21)
+    assert portfolio.rate(quotes, "JPY", "EUR", True) == pytest.approx(1 / 150 / 1.2)
+    assert portfolio.rate(quotes, "EUR", "JPY") == pytest.approx(1.2 * 150)
+
+
+def test_liquidate_worst_position_first(site, monkeypatch):
+    host, new = site
+    a = new("alice")
+    tick = prices(host.app.state.feed, monkeypatch)
+    book(a, initial=10000, liquidation=60)
+    for version, symbol, level in [(1, "EUR_USD", 1.1), (2, "GBP_USD", 1.25)]:
+        order(a, "long", symbol, version, terms={"allocation": 45, "leverage": 20})
+        tick(symbol, level, level)
+    tick("EUR_USD", 1.04, 1.0402)
+    s = state(a)
+    assert s["balance"] == 5090.91 and s["margin"] == 4500
+    assert len(s["positions"]) == 1 and s["positions"][0]["symbol"] == "GBP_USD"
+    assert a.get("/api/live/accounts/1/trades").json()[0]["reason"] == "强制平仓"
+
+
+def test_migrate_open_legacy_account():
+    a = {
+        "config": {
+            "symbol": "EUR_USD",
+            "kind": "intraday",
+            "initial": 10000,
+            "fee": 1,
+            "financing": 0,
+        },
+        "balance": 10000,
+        "history": [],
+        "gap": False,
+        "trades": 2,
+        "wins": 1,
+        "version": 6,
+        "peak": 10000,
+        "drawdown": 0,
+        "day": "2025-01-01T05:00:00+00:00",
+        "mid": 1.1001,
+        "bid": 1.1,
+        "ask": 1.1002,
+        "position": None,
+    }
+    paper.enter(a, "long", paper.Terms().model_dump())
+    a.update(bid=1.11, ask=1.1102)
+    original = paper.mark(a)
+    new = intraday.migrate(a)
+    assert new["positions"][0]["ticket"] == 3 and new["config"]["currency"] == "USD"
+    assert portfolio.totals(new)["equity"] == original["equity"]
+    assert portfolio.totals(new)["margin"] == original["margin"]
+
+
+def test_closure_purge_restore_and_name_reuse(site, monkeypatch):
+    host, new = site
+    f = host.app.state.feed
+    a, b, ops, other = map(new, ["alice", "bob", "admin", "alice"])
+    tick = prices(f, monkeypatch)
+    assert book(a) == 1 and book(b) == 2
+    order(a, "long", "EUR_USD")
+    order(b, "long", "EUR_USD", ident=2)
+    tick("EUR_USD", 1.1, 1.1002)
+    order(a, "short", "GBP_USD", 2)
+    assert a.post(
+        "/api/lab/model",
+        json={"provider": "deepseek", "model": "fixture", "key": "test-token"},
+    ).is_success
+    assert a.post("/api/training", json={"snapshot": 1, "length": 10}).is_success
+    assert a.post(
+        "/api/lab/accounts",
+        json={"snapshot": 1, "kind": "paper", "origin": "CNY", "target": "USD"},
+    ).is_success
+    assert a.put("/api/book", json={"bonds": [], "version": 0}).is_success
+    uid, original = f.ledger.books[1]
+    path = "/api/admin/members"
+    r = next(r for r in ops.get(path).json() if r["login"] == "alice")
+    assert set(r) == {"login", "created", "seen", "deadline"}
+    cmd = {"login": "alice", "created": r["created"], "password": PWD}
+    assert ops.post(path, json=dict(cmd, password="wrong")).status_code == 403
+    assert ops.post(path, json=dict(cmd, login="admin")).status_code == 403
+    assert b.post(path, json=cmd).status_code == 403
+    assert b.post("/api/close-account", json=cmd).status_code == 403
+    assert ops.post(path, json=dict(cmd, restore=True)).status_code == 409
+    assert a.get("/api/session/check").is_success
+    assert ops.post(path, json=cmd).is_success
+    assert (
+        a.get("/api/book").status_code
+        == other.get("/api/live/status").status_code
+        == 401
+    )
+    assert not advisor.SESSIONS and not f.ledger.pending
+    assert (
+        a.post("/api/login", json={"login": "alice", "password": PWD}).status_code
+        == 401
+    )
+    f.ledger = intraday.Ledger()
+    tick("EUR_USD", 1.135, 1.1352)
+    assert uid in f.ledger.frozen and f.ledger.books[1][1] == original
+    assert state(b)["equity"] > 100000
+    latest = store.market()
+    latest.pop("id")
+    store.save_market(latest)
+    with store.engine.connect() as db:
+        assert db.scalar(select(store.simulations.c.version)) == 1
+    assert ops.post(path, json=dict(cmd, restore=True)).is_success
+    a = new("alice")
+    assert a.get("/api/session").json()["paused"]
+    assert a.get("/api/live/status").status_code == 403
+    assert a.post("/api/resume", json={}).is_success
+    assert state(a)["positions"][0]["ticket"] == 1
+    order(a, "close", "EUR_USD", 2, ticket=1)
+    tick("EUR_USD", 1.115, 1.1152)
+    assert state(a)["trades"] == 1
+    assert a.post("/api/close-account", json=cmd).is_success
+    assert a.get("/api/book").status_code == 401
+    with store.engine.begin() as db:
+        db.execute(update(store.pauses).values(deadline=1))
+    assert ops.post(path, json=dict(cmd, restore=True)).status_code == 409
+    accounts.purge(f)
+    assert list(f.ledger.books) == [2] and state(b)["id"] == 2
+    assert store.market()["id"] == 2
+    with store.engine.connect() as db:
+        assert not db.scalar(
+            select(accounts.users.c.login).where(accounts.users.c.uid == uid)
+        )
+        for table in (
+            training.games,
+            store.simulations,
+            store.research_log,
+            intraday.deals,
+        ):
+            assert db.execute(select(table)).first() is None
+        assert db.execute(select(store.books)).first() is None
+    code = ops.post("/api/admin/invites", json={}).json()["code"]
+    sign(host, "alice", code=code)
+    assert host.get("/api/book").json()["version"] == 0
+    assert not host.get("/api/live/status").json()["accounts"]
+    assert not host.get("/api/training").json()
+
+
+def test_blind_api_never_sends_future_or_private_metadata(site):
+    _, new = site
+    a, b, ops = map(new, ["alice", "bob", "admin"])
+    path = "/api/training"
+    first = a.post(path, json={"snapshot": 1, "length": 12}).json()
+
+    def check(value):
+        text = json.dumps(value)
+        assert not any(
+            key in text
+            for key in [
+                "2025-",
+                "USD",
+                "CNY",
+                "snapshot",
+                "symbol",
+                "start",
+                "date",
+                "units",
+                "prices",
+                "cursor",
+                "day",
+                "exitPrice",
+                "future",
+            ]
+        )
+
+    check(first)
+    assert len(first["path"]) == first["warm"] + 1 and first["step"] == 0
+    assert first["path"][0][1] == pytest.approx(100)
+    game = path + "/" + str(first["id"])
+    for method in ("get", "post"):
+        assert getattr(ops, method)(game).status_code == 403
+    assert b.get(path).json() == [] and b.get(game).status_code == 404
+    assert b.post(game, json={"action": "finish", "version": 1}).status_code == 404
+    assert a.get("/api/lab/accounts").json() == []
+    assert a.get("/api/lab/accounts/1").status_code == 404
+    assert (
+        a.post(game, json={"action": "next", "cursor": 99, "version": 1}).status_code
+        == 422
+    )
+    cmd = {"action": "long", "version": 1, "terms": {"leverage": 2}}
+    after = a.post(game, json=cmd).json()
+    check(after)
+    check(a.get(path).json())
+    assert after["positions"][0]["entryStep"] == 1
+    assert after["step"] == 1 and len(after["path"]) == len(first["path"]) + 1
+    assert a.post(game, json=cmd).status_code == 409
+    assert new("alice").get(game + "?reveal=1&end=999999").json() == after
+    next_step = a.post(
+        game, json={"action": "close", "version": 2, "ticket": 1, "percent": 30}
+    ).json()
+    check(next_step)
+    assert len(next_step["positions"]) == len(next_step["history"]) == 1
+    end = a.post(game, json={"action": "finish", "version": 3}).json()
+    assert end["done"] and end["symbol"] in ("CNY_USD", "USD_CNY")
+    assert (
+        len(end["path"]) == len(next_step["path"]) and end["end"] == end["path"][-1][0]
+    )
+    assert not end["positions"] and end["cost"] > 0 and end["trades"] == 2
+    assert end["step"] == 2 and end["length"] == 12
+    assert a.post(game, json={"action": "next", "version": 4}).status_code == 422
+
+
+def test_unseen_future_has_no_effect_and_final_day_trades(site):
+    m = store.market()
+    cfg = training.Setup(
+        mode="open",
+        start="2025-03-01",
+        end="2025-03-06",
+        origin="CNY",
+        target="USD",
+        snapshot=1,
+        spread=0,
+    )
+    m["onshore"]["series"]["h10"].update({"2025-03-02": 7.2, "2025-03-03": 7.25})
+    x = training.initialize(cfg, m)
+    y = deepcopy(x)
+    x["mode"] = y["mode"] = "dates"
+    y["prices"][-1] = ("2025-03-06", 9.123456789)
+    for i in range(5):
+        assert training.view(x, 1, i) == training.view(y, 1, i)
+        assert "9.123456789" not in json.dumps(training.view(y, 1, i))
+        cmd = training.Move(
+            version=1, action="long" if i == 0 else "next", terms=paper.Terms()
+        )
+        for state in (x, y):
+            training.advance(state, cmd)
+    assert x["done"] and y["done"] and x["balance"] != y["balance"]
+    assert y["history"][0]["price"] == 7.2
+    assert y["history"][0]["exit"] == 9.123456789
+    assert training.view(y, 1, 6)["benchmarks"]["long"] == pytest.approx(
+        round(100000 * 9.123456789 / 7.2, 2)
+    )
+
+
+def test_chosen_dates_and_open_review(site):
+    _, new = site
+    a = new("alice")
+    cfg = {"snapshot": 1, "start": "2025-03-12", "end": "2025-03-18", "mode": "dates"}
+    blind = a.post("/api/training", json=cfg).json()
+    assert blind["length"] == 6 and "symbol" not in blind
+    free = a.post(
+        "/api/training", json=dict(cfg, mode="open", origin="USD", target="CNY")
+    ).json()
+    assert free["symbol"] == "CNY_USD" and free["start"] == free["end"] == cfg["start"]
+    assert a.post("/api/training", json=dict(cfg, end="2026-01-01")).status_code == 422
+    assert (
+        a.post("/api/training", json={"snapshot": 1, "length": 120}).status_code == 422
+    )
+
+
+def test_invite_cannot_be_consumed_twice_concurrently(site):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from fastapi.testclient import TestClient
+
+    host, new = site
+    ops = new("admin")
+    base = "/api/admin/invites"
+    code = ops.post(base, json={}).json()["code"]
+    barrier = Barrier(2)
+
+    def activate(name):
+        client = TestClient(host.app, headers={"X-Bond-Desk": "1"})
+        barrier.wait(timeout=10)
+        return client.post(
+            "/api/login", json={"login": name, "password": PWD, "code": code}
+        ).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = dict(
+            zip(
+                ("first", "second"),
+                pool.map(activate, ("first", "second")),
+                strict=True,
+            )
+        )
+    assert sorted(attempts.values()) == [200, 401]
+    [row] = ops.get(base).json()
+    assert row["status"] == "used" and attempts[row["login"]] == 200
+
+
+def test_partial_close_allocates_opening_fee_and_financing():
+    a = portfolio.init(
+        {
+            "initial": 20000,
+            "currency": "USD",
+            "maxLeverage": 20,
+            "liquidation": 50,
+            "financing": 3.65,
+            "fee": 4,
+        }
+    )
+    quotes = {"EUR_USD": {"bid": 0.9998, "ask": 1, "active": True}}
+    order = {
+        "symbol": "EUR_USD",
+        "terms": paper.Terms(leverage=10).model_dump(),
+        "action": "long",
+        "lots": 0.1,
+    }
+    p = portfolio.enter(a, order, quotes, "2026-01-01")
+    quotes["EUR_USD"].update(bid=1.0100, ask=1.0102)
+    portfolio.risk(a, quotes, "2026-01-03", "EUR_USD")
+    leg = portfolio.leave(a, p, quotes, "2026-01-03", "手动平仓", 25)
+    assert (leg["fees"], leg["financing"], leg["pnl"]) == (5, 0.50, 19.50)
+    assert (p["entryFee"], p["margin"], p["units"]) == (3, 750, 7500)
+    portfolio.risk(a, quotes, "2026-01-05", "EUR_USD")
+    tail = portfolio.leave(a, p, quotes, "2026-01-05", "手动平仓")
+    assert (tail["fees"], tail["financing"], tail["pnl"]) == (7, 3, 65)
+    # 100 gross - 4 entry - 2 x 4 exits - 0.5 - 3 holding costs.
+    assert portfolio.totals(a)["free"] == a["balance"] == 20084.50
+
+
+def test_claim_disables_previous_legacy_credentials(site, monkeypatch):
+    host, new = site
+    monkeypatch.setattr(main, "users", {"old": {"password": PWD}})
+    assert host.get("/api/book", auth=("old", PWD)).status_code == 200
+    with store.engine.begin() as db:
+        accounts.create(db, accounts.Login(login="adopted", password=PWD), claim="old")
+    assert host.get("/api/book", auth=("old", PWD)).status_code == 401
+    assert new("adopted").get("/api/book").status_code == 200

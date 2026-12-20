@@ -321,6 +321,7 @@ export type Trace = {
   data: (number | null)[];
   color?: string;
   dashed?: boolean;
+  dots?: boolean;
   bar?: boolean;
   step?: boolean;
   notes?: string[];
@@ -409,7 +410,7 @@ export function Chart({
           barMaxWidth: 30,
           step: line.step ? "end" : false,
           smooth: tiny ? 0.3 : curve ? 0.22 : false,
-          showSymbol: curve,
+          showSymbol: curve || !!line.dots,
           symbol: "circle",
           symbolSize: 7,
           itemStyle: {
@@ -419,7 +420,7 @@ export function Chart({
             borderRadius: [3, 3, 0, 0],
           },
           lineStyle: {
-            width: tiny ? 1.8 : 2.5,
+            width: line.dots ? 0 : tiny ? 1.8 : 2.5,
             type: line.dashed ? "dashed" : "solid",
           },
           areaStyle:

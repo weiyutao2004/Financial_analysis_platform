@@ -16,7 +16,7 @@ from sqlalchemy import (
     update,
 )
 
-from . import paper, store
+from . import paper, portfolio, store
 from .analytics import Input
 from .oanda import MAX_AGE
 from .spot import money
@@ -59,39 +59,42 @@ def equity_series(ident, a):
         ).all()
     return [
         *[(x.minute, x.equity) for x in reversed(rows)],
-        (a["day"][:16], paper.mark(a)["equity"]),
+        (a["day"][:16], portfolio.totals(a)["equity"]),
     ]
 
 
+SYMBOL = r"^[A-Z]{3}_[A-Z]{3}$"
+
+
 class Setup(Input):
-    symbol: str = Field(pattern=r"^[A-Z]{3}_[A-Z]{3}$")
+    symbol: str = Field(default="", pattern=SYMBOL)
+    name: str = Field(default="", max_length=40)
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     initial: float = Field(default=100000, ge=100, le=1e9)
+    maxLeverage: int = Field(100, ge=1, le=100, strict=True)
+    liquidation: float = Field(50, ge=1, le=100)
     fee: float = Field(default=0, ge=0, le=100000)
     financing: float = Field(default=0, ge=0, le=100)
 
 
 class Order(Input):
-    action: Literal["long", "short", "close"]
+    action: Literal["long", "short", "close", "cancel"]
     terms: paper.Terms | None = None
+    symbol: str | None = Field(default=None, pattern=SYMBOL)
+    ticket: int | None = Field(default=None, gt=0)
+    percent: float = Field(100, gt=0, le=100)
+    lots: float | None = Field(default=None, ge=0.00001, le=100000)
     version: int = Field(ge=1, strict=True)
 
 
 def create(owner, cfg):
-    initial = money(cfg.initial)
-    a = {
-        "config": dict(cfg.model_dump(), kind="intraday", initial=initial),
-        "balance": initial,
-        "position": None,
-        "day": None,
-        "history": [],
-        "snapshot": None,
-        "peak": initial,
-        "drawdown": 0,
-        "version": 1,
-        "trades": 0,
-        "wins": 0,
-        "gap": False,
-    }
+    data = cfg.model_dump()
+    data.update(
+        kind="intraday",
+        initial=money(cfg.initial),
+        currency=cfg.currency or cfg.symbol[4:],
+    )
+    a = portfolio.init(data)
     with store.engine.begin() as db:
         ident = db.execute(
             insert(books).values(owner=owner, payload=a)
@@ -99,9 +102,28 @@ def create(owner, cfg):
     return ident, a
 
 
+def migrate(a):
+    if "positions" in a:
+        return a
+    cfg = a["config"]
+    cfg.update(currency=cfg["symbol"][4:], name="", maxLeverage=100, liquidation=50)
+    state = paper.mark(a)
+    p = a.pop("position")
+    a.update(positions=[], serial=a["trades"])
+    if p:
+        a["serial"] += 1
+        p.update(
+            symbol=cfg["symbol"], ticket=a["serial"], gap=a["gap"], entryFee=cfg["fee"]
+        )
+        portfolio.mark(p, cfg, {p["symbol"]: a}, a["day"])
+        p["floatPnl"] = state["floatPnl"]
+        a["positions"].append(p)
+    return a
+
+
 def load():
     with store.engine.connect() as db:
-        return {r.id: (r.owner, r.payload) for r in db.execute(select(books))}
+        return {r.id: (r.owner, migrate(r.payload)) for r in db.execute(select(books))}
 
 
 def history(ident):
@@ -114,57 +136,6 @@ def history(ident):
         ]
 
 
-def submit(a, cmd, now):
-    if a["version"] != cmd.version:
-        raise ValueError("持仓已变化，请重新确认")
-    if cmd.action == "close":
-        if not a["position"]:
-            raise ValueError("当前没有仓位")
-    elif a["position"] or not cmd.terms or a["balance"] <= 0:
-        raise ValueError("请确认持仓、余额和保证金参数")
-    return {
-        "action": cmd.action,
-        "terms": cmd.terms.model_dump() if cmd.terms else None,
-        "after": now,
-        "until": now + MAX_AGE,
-    }
-
-
-def settle(a, q, order, now, gap):
-    """Mark existing exposure before executing a local order at its first eligible quote."""
-    if a["day"] and q["time"] <= a["day"]:
-        return None, None
-    fill = order and order["after"] < q["ts"] <= now + 0.5 and now <= order["until"]
-    if not a["position"] and not fill:
-        return None, None
-    book = deepcopy(a)
-    book.update(
-        bid=q["bid"], ask=q["ask"], day=q["time"], mid=(q["bid"] + q["ask"]) / 2
-    )
-    if book["position"]:
-        book["gap"] |= gap
-        row = paper.check_risk(book)
-        if not row and fill:
-            row = paper.leave(book, "手动平仓")
-        if row:
-            row.update(gap=book["gap"], exitBid=q["bid"], exitAsk=q["ask"])
-            book["trades"] += 1
-            book["wins"] += int(row["pnl"] > 0)
-            book["version"] += 1
-            return book, row["reason"]
-        return book, None
-    try:
-        paper.enter(book, order["action"], order["terms"])
-    except ValueError as e:
-        return None, str(e)
-    p = book["position"]
-    p.update(entryBid=q["bid"], entryAsk=q["ask"])
-    if p["stop"] and (q["ask"] - q["bid"]) / p["price"] * 100 >= p["stop"]:
-        return None, "点差已经达到止损距离，已取消开仓"
-    book.update(version=book["version"] + 1, gap=False)
-    return book, "做多已成交" if p["side"] == 1 else "做空已成交"
-
-
 class Ledger:
     """Access is serialized by Feed.lock, including HTTP commands and price events."""
 
@@ -172,40 +143,115 @@ class Ledger:
         self.books = load()
         self.pending = {}
         self.messages = {}
+        with store.engine.connect() as db:
+            self.frozen = set(db.scalars(select(store.pauses.c.owner)))
+
+    def freeze(self, uid):
+        self.frozen.add(uid)
+        for ident, (owner, _) in self.books.items():
+            if owner == uid:
+                self.pending.pop(ident, None)
+                self.messages.pop(ident, None)
+
+    def drop(self, uid):
+        self.freeze(uid)
+        for ident in [k for k, (owner, _) in self.books.items() if owner == uid]:
+            del self.books[ident]
+        self.frozen.discard(uid)
 
     def require(self, owner, ident):
         if ident not in self.books or self.books[ident][0] != owner:
             raise LookupError("模拟账户不存在")
         return self.books[ident][1]
 
-    def accounts(self, owner):
-        return [
-            {
-                **a,
-                **paper.mark(a),
-                "id": ident,
-                "pending": self.pending.get(ident, {}).get("action"),
-                "message": self.messages.get(ident),
-            }
-            for ident, (user, a) in self.books.items()
-            if user == owner
-        ]
+    def accounts(self, owner, quotes):
+        out = []
+        for ident, (user, a) in self.books.items():
+            if user != owner or owner in self.frozen:
+                continue
+            cfg = a["config"]
+            ps = [
+                {
+                    **p,
+                    "stale": not portfolio.convertible(
+                        p["symbol"], cfg["currency"], quotes
+                    ),
+                }
+                for p in a["positions"]
+            ]
+            order = self.pending.get(ident)
+            out.append(
+                {
+                    **a,
+                    **portfolio.totals(a),
+                    "id": ident,
+                    "positions": ps,
+                    "position": ps[0] if ps else None,
+                    "stale": any(p["stale"] for p in ps),
+                    "order": order,
+                    "pending": order["action"] if order else None,
+                    "tradable": [
+                        s
+                        for s in quotes
+                        if portfolio.convertible(s, cfg["currency"], quotes)
+                    ],
+                    "message": self.messages.get(ident),
+                }
+            )
+        return out
 
     def add(self, owner, cfg):
         ident, a = create(owner, cfg)
         self.books[ident] = (owner, a)
         return ident
 
-    def queue(self, owner, ident, cmd, now):
+    def queue(self, owner, ident, cmd, now, quotes):
         a = self.require(owner, ident)
+        if a["version"] != cmd.version:
+            raise ValueError("持仓已变化，请重新确认")
+        if cmd.action == "cancel":
+            if not self.pending.pop(ident, None):
+                raise ValueError("没有待成交指令")
+            self.messages[ident] = "指令已撤销"
+            return
         if ident in self.pending:
             raise ValueError("已有指令正在等待报价")
-        self.pending[ident] = submit(a, cmd, now)
+        symbol = cmd.symbol or a["config"]["symbol"]
+        ticket = cmd.ticket
+        if cmd.action == "close":
+            matches = [
+                p
+                for p in a["positions"]
+                if (ticket is None or p["ticket"] == ticket)
+                and (not cmd.symbol or cmd.symbol == p["symbol"])
+            ]
+            if len(matches) != 1:
+                raise ValueError("请指定要平仓的持仓编号")
+            symbol, ticket = matches[0]["symbol"], matches[0]["ticket"]
+        else:
+            if not cmd.terms or cmd.terms.leverage > a["config"]["maxLeverage"]:
+                raise ValueError("请检查杠杆和保证金参数")
+            if a["balance"] <= 0 or portfolio.totals(a)["free"] <= 0:
+                raise ValueError("保证金超出可用资金")
+            if any(
+                not portfolio.convertible(p["symbol"], a["config"]["currency"], quotes)
+                for p in a["positions"]
+            ):
+                raise ValueError("部分持仓估值已过期，暂停开仓")
+        if not portfolio.convertible(symbol, a["config"]["currency"], quotes):
+            raise ValueError("缺少新鲜报价或结算汇率")
+        self.pending[ident] = {
+            **cmd.model_dump(),
+            "symbol": symbol,
+            "ticket": ticket,
+            "after": now,
+            "until": now + MAX_AGE,
+        }
         self.messages[ident] = "等待下一笔有效双边报价"
 
     def cancel(self, symbol, reason):
-        for ident in list(self.pending):
-            if not symbol or self.books[ident][1]["config"]["symbol"] == symbol:
+        for ident, order in list(self.pending.items()):
+            if not symbol or order["symbol"] == symbol:
                 self.pending.pop(ident)
                 self.messages[ident] = reason
 
@@ -215,37 +261,74 @@ class Ledger:
                 self.pending.pop(ident)
                 self.messages[ident] = "等待报价超时，指令已取消"
 
-    def on_price(self, q, now, gap):
+    def on_price(self, q, now, gap, quotes):
         self.expire(now)
-        changes = {}
+        updates = {}
         notes = {}
         for ident, (owner, old) in self.books.items():
-            if old["config"]["symbol"] != q["symbol"]:
+            if owner in self.frozen:
                 continue
-            a, note = settle(old, q, self.pending.get(ident), now, gap)
-            if a:
-                changes[ident] = (owner, a)
-            if note:
-                notes[ident] = note
-        if changes:
+            order = self.pending.get(ident)
+            fill = order and order["symbol"] == q["symbol"] and order["after"] < q["ts"]
+            if not old["positions"] and not fill:
+                continue
+            a = deepcopy(old)
+            day = max(old["day"] or "", q["time"])
+            rows = portfolio.risk(a, quotes, day, q["symbol"], gap)
+            if rows:
+                notes[ident] = rows[-1]["reason"]
+            elif fill:
+                try:
+                    if not portfolio.convertible(
+                        q["symbol"], a["config"]["currency"], quotes
+                    ):
+                        raise ValueError("缺少可用的结算汇率")
+                    if order["action"] == "close":
+                        p = next(
+                            p for p in a["positions"] if p["ticket"] == order["ticket"]
+                        )
+                        rows.append(
+                            portfolio.leave(
+                                a, p, quotes, day, "手动平仓", order["percent"]
+                            )
+                        )
+                        notes[ident] = "平仓已成交"
+                    else:
+                        if any(p.get("stale") for p in a["positions"]):
+                            raise ValueError("部分持仓估值已过期，暂停开仓")
+                        p = portfolio.enter(a, order, quotes, day)
+                        notes[ident] = "做多已成交" if p["side"] == 1 else "做空已成交"
+                except ValueError as e:
+                    notes[ident] = str(e)
+                    if not old["positions"]:
+                        continue
+            a["day"] = day
+            if not any(p.get("stale") for p in a["positions"]):
+                portfolio.record(a)
+            updates[ident] = (owner, a, rows)
+        if updates:
             with store.engine.begin() as db:
-                for ident, (_, a) in changes.items():
-                    old = self.books[ident][1]
-                    if old["day"] and old["day"][:16] != a["day"][:16]:
+                for ident, (_, a, rows) in updates.items():
+                    prev = self.books[ident][1]
+                    if (
+                        prev["day"]
+                        and prev["day"][:16] != a["day"][:16]
+                        and not any(p.get("stale") for p in prev["positions"])
+                    ):
                         db.execute(
                             insert(equity_minutes).values(
                                 book=ident,
-                                minute=old["day"][:16],
-                                equity=paper.mark(old)["equity"],
+                                minute=prev["day"][:16],
+                                equity=portfolio.totals(prev)["equity"],
                             )
                         )
-                    if a["history"]:
-                        row = a["history"].pop()
+                    for row in rows:
                         db.execute(insert(deals).values(book=ident, payload=row))
                     db.execute(
                         update(books).where(books.c.id == ident).values(payload=a)
                     )
-            self.books.update(changes)
+            for ident, (owner, a, _) in updates.items():
+                self.books[ident] = owner, a
         for ident, note in notes.items():
             self.pending.pop(ident, None)
             self.messages[ident] = note

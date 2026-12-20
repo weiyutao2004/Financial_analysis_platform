@@ -118,7 +118,13 @@ export function Sizing({
   value: t,
   change,
   balance,
+  liquidation = 50,
+  maxLeverage = 100,
+  multi = false,
 }: {
+  liquidation?: number;
+  maxLeverage?: number;
+  multi?: boolean;
   value: Terms;
   change: (t: Terms) => void;
   balance: number;
@@ -131,7 +137,7 @@ export function Sizing({
           title="杠杆倍数"
           value={t.leverage}
           min={1}
-          max={100}
+          max={maxLeverage}
           step="1"
           onChange={(v) => change({ ...t, leverage: v })}
         />
@@ -167,11 +173,11 @@ export function Sizing({
           <b>{fmt(amount * t.leverage)}</b>
         </div>
         <div className="lab-row">
-          <span>账户实际杠杆</span>
+          <span>{multi ? "本单名义金额 / 余额" : "账户实际杠杆"}</span>
           <b>{fmt((t.leverage * t.allocation) / 100)} ×</b>
         </div>
         <small>
-          止损和止盈按成交价变动，填 0 关闭。净值降至保证金的 50%
+          止损和止盈按成交价变动，填 0 关闭。净值降至保证金的 {liquidation}%
           时强平。跳空可能导致负余额。
         </small>
       </div>

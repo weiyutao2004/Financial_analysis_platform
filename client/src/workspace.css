@@ -247,3 +247,43 @@
 :lang(en) .workspace .fields label {
   overflow-wrap: anywhere;
 }
+.invite-secret {
+  width: min(345px, 100%);
+  font-family: monospace;
+  letter-spacing: 0.02em;
+}
+.danger {
+  color: #b1362a;
+  border-color: #e5bcb5;
+}
+.danger:hover {
+  background: #fff2ef;
+}
+.workspace td input[type="number"] {
+  width: 88px;
+}
+.workspace .lab-form input,
+.workspace .lab-form select,
+.workspace .lab-grid .panel,
+.workspace .lab-grid .stack {
+  min-width: 0;
+}
+.workspace .lab-grid .panel {
+  overflow: hidden;
+}
+.workspace .lab-grid .scroll {
+  max-width: 100%;
+}
+.workspace .lab-form input[type="date"] {
+  width: 100%;
+}
+.workspace .lab-grid .lab-box {
+  display: grid;
+  gap: 8px;
+}
+.workspace .lab-form label {
+  overflow-wrap: anywhere;
+}
+.workspace .tools > select {
+  max-width: 100%;
+}

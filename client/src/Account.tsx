@@ -3,6 +3,7 @@ import { Globe2, KeyRound, LogOut, ShieldCheck } from "lucide-react";
 import { api, setWorkspace, workspace } from "./common";
 import { locale, type Language, tr } from "./i18n";
 import "./workspace.css";
+import { ConfirmClosure } from "./Members";
 
 export type Preferences = {
   language?: Language;
@@ -12,6 +13,7 @@ export type Preferences = {
 };
 export type Session = {
   session: string;
+  paused?: boolean;
   role: "user" | "admin" | "both";
   login: string;
   prefs: Preferences;
@@ -53,6 +55,7 @@ export function Gate({
     [invite, register] = useState(false),
     [error, fail] = useState("");
   const [language, change] = useState<Language>("system");
+  const [closing, close] = useState(false);
   const [dialog, show] = useState(false);
   const [queue] = useState(() => ({ current: Promise.resolve() }));
   function accept(s: Session) {
@@ -72,6 +75,7 @@ export function Gate({
       setWorkspace("");
       enter(undefined);
       first(false);
+      close(false);
       show(false);
       register(false);
       change("system");
@@ -246,7 +250,7 @@ export function Gate({
               {tr(invite ? "返回登录" : "使用邀请码激活")}
             </button>
           )}
-          <small>HENGCHUAN RESEARCH　·　v0.9.0</small>
+          <small>HENGCHUAN RESEARCH　·　v0.10.0</small>
         </form>
       </div>
     );
@@ -287,7 +291,48 @@ export function Gate({
   );
   return (
     <>
-      {children(user, update, tools)}
+      {user.paused ? (
+        <div className="login-bg">
+          <div className="auth panel">
+            <h2>账户已恢复</h2>
+            <p>
+              模拟账本仍冻结。继续后按最新可用报价恢复风控，持仓费用含冻结时段。日度账户在下次同步时补估。
+            </p>
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  await api("resume", {});
+                  window.location.reload();
+                })
+              }
+            >
+              恢复个人账本
+            </button>
+            <button
+              onClick={() =>
+                run(async () => {
+                  await api("logout", {});
+                  window.location.reload();
+                })
+              }
+            >
+              退出
+            </button>
+          </div>
+        </div>
+      ) : (
+        children(user, update, tools)
+      )}
+      {closing && (
+        <ConfirmClosure
+          self
+          profile={{ login: user.login, created: "" }}
+          back={() => close(false)}
+          done={() => window.location.reload()}
+        />
+      )}
       {error && !dialog && (
         <button className="toast" role="alert" onClick={() => fail("")}>
           {tr(error)} ×
@@ -332,6 +377,18 @@ export function Gate({
             >
               {tr("取消")}
             </button>
+            {user.role === "user" && (
+              <button
+                type="button"
+                className="danger"
+                onClick={() => {
+                  show(false);
+                  close(true);
+                }}
+              >
+                注销账户
+              </button>
+            )}
           </form>
         </div>
       )}

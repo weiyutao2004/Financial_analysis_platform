@@ -3,46 +3,7 @@ import { api, Panel, time, type Market } from "./common";
 import { tr } from "./i18n";
 import { RefreshCw, ShieldCheck } from "lucide-react";
 
-type Profile = { login: string; created: string; seen?: string };
-function Profiles() {
-  const [rows, set] = useState<Profile[]>(),
-    [error, fail] = useState("");
-  useEffect(() => {
-    api<Profile[]>("admin/users")
-      .then(set)
-      .catch((e) => fail(e.message));
-  }, []);
-  return (
-    <Panel
-      title="普通用户基本资料"
-      actions={<span className="tag neutral">{tr("仅可查看")}</span>}
-    >
-      {error && <p role="alert">{error}</p>}
-      <div className="scroll">
-        <table>
-          <thead>
-            <tr>
-              {["用户名", "注册时间", "最近登录"].map((k) => (
-                <th key={k}>{tr(k)}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows?.map((p) => (
-              <tr key={p.login}>
-                <td translate="no">{p.login}</td>
-                <td>{time(p.created)}</td>
-                <td>{p.seen ? time(p.seen) : "—"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p>{tr("不显示个人密钥、研究记录、模拟资产或交易明细。")}</p>
-    </Panel>
-  );
-}
-
+import { Profiles, Invitations } from "./Members";
 type Config = {
   configured: boolean;
   locked: boolean;
@@ -426,7 +387,8 @@ function Revise({ m, reload }: { m: Market; reload: Props["reload"] }) {
 }
 export function Admin(props: Props) {
   if (props.page === "行情接入") return <Feed />;
-  if (props.page === "账户信息") return <Profiles />;
+  if (props.page === "邀请码管理") return <Invitations />;
+  if (props.page === "账户管理") return <Profiles />;
   return (
     <div className="stack">
       <div className="tools">

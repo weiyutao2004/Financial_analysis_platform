@@ -57,6 +57,15 @@ research_log = Table(
 )
 
 
+# Nonzero deadlines block login. Zero keeps restored ledgers frozen until consent.
+pauses = Table(
+    "user_pauses",
+    schema,
+    Column("owner", String, primary_key=True),
+    Column("deadline", Integer, nullable=False),
+)
+
+
 def market(snapshot_id=None):
     query = select(snapshots).order_by(snapshots.c.id.desc()).limit(1)
     if snapshot_id is not None:
@@ -85,7 +94,12 @@ def save_market(data):
         saved = dict(data, id=result.inserted_primary_key[0])
         # One transaction for the fixing and revaluation of every personal book.
         rows = conn.execute(
-            select(simulations).where(simulations.c.kind == "paper").with_for_update()
+            select(simulations)
+            .where(
+                simulations.c.kind == "paper",
+                simulations.c.owner.not_in(select(pauses.c.owner)),
+            )
+            .with_for_update()
         ).all()
         for row in rows:
             paper.advance(row.payload, saved)
