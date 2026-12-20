@@ -151,3 +151,17 @@ test("search dates, funds and contracts over the full export", () => {
     report.url,
   ]);
 });
+
+test("freshness export keeps original and evaluated statuses distinct", () => {
+  const m = {
+    ...market,
+    quality: {
+      asof: "2026-12-20",
+      rows: { "research.cny": { status: "已过期", age: 12, limit: 5 } },
+    },
+  };
+  const [header, row] = sourceCatalog(m);
+  assert.equal(row.length, header.length);
+  assert.equal(row[4], "缓存");
+  assert.deepEqual(row.slice(-5, -1), ["2026-12-20", "已过期", 12, 5]);
+});

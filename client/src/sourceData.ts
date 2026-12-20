@@ -178,11 +178,11 @@ export function matches(rows: Observation[], text: string) {
 // The catalog describes the upstream batches. Observation exports contain the normalized rows.
 export function sourceCatalog(m: Market) {
   const groups = [
-    ["债券与汇率", m.reports],
-    ["信用债", m.credit?.reports ?? {}],
-    ["即期换汇", m.onshore?.reports ?? {}],
-    ["基准利率", m.benchmarks?.reports ?? {}],
-    ["基金与期货", m.research?.reports ?? {}],
+    ["债券与汇率", m.reports, "market"],
+    ["信用债", m.credit?.reports ?? {}, "credit"],
+    ["即期换汇", m.onshore?.reports ?? {}, "onshore"],
+    ["基准利率", m.benchmarks?.reports ?? {}, "benchmarks"],
+    ["基金与期货", m.research?.reports ?? {}, "research"],
   ] as const;
   return [
     [
@@ -195,19 +195,40 @@ export function sourceCatalog(m: Market) {
       "采集条数",
       "文件 SHA-256",
       "上游链接",
+      ...(m.quality
+        ? [
+            "检查日（UTC）",
+            "时效状态",
+            "距观测日（天）",
+            "阈值（天）",
+            "采集异常",
+          ]
+        : []),
     ],
-    ...groups.flatMap(([group, reports]) =>
-      Object.values(reports).map((r) => [
-        m.id,
-        m.asof,
-        group,
-        r.name,
-        r.state,
-        r.last,
-        r.count,
-        r.sha256,
-        r.url,
-      ]),
+    ...groups.flatMap(([group, reports, scope]) =>
+      Object.entries(reports).map(([key, r]) => {
+        const check = m.quality?.rows[scope + "." + key];
+        return [
+          m.id,
+          m.asof,
+          group,
+          r.name,
+          r.state,
+          r.last,
+          r.count,
+          r.sha256,
+          r.url,
+          ...(m.quality
+            ? [
+                m.quality.asof,
+                check?.status,
+                check?.age ?? undefined,
+                check?.limit ?? undefined,
+                r.error,
+              ]
+            : []),
+        ];
+      }),
     ),
   ];
 }

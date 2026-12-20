@@ -1,0 +1,50 @@
+"""Evaluate freshness without modifying the observations or stored provenance."""
+
+from datetime import date
+
+from . import benchmarks, onshore, research
+
+GROUPS = ("market", "onshore", "benchmarks", "credit", "research")
+
+
+def limit(group, key):
+    if group == "research" and key in research.ARCHIVE_HASH:
+        return None
+    if group == "market" and key == "monthly":
+        return 70
+    if group == "onshore" and key in onshore.KEYS:
+        return 12
+    return {"credit": 6, "benchmarks": benchmarks.MAX_AGE}.get(group, 5)
+
+
+def audit(data, today):
+    issues = []
+    rows = {}
+    for group in GROUPS:
+        source = data if group == "market" else data.get(group) or {}
+        for key, report in source.get("reports", {}).items():
+            code = f"{group}.{key}"
+            last = report.get("last")
+            budget = limit(group, key)
+            try:
+                age = (today - date.fromisoformat(last)).days
+            except (TypeError, ValueError):
+                age = None
+            status = report.get("state")
+            if age is None or not report.get("count"):
+                status = "不可用"
+            elif age < 0:
+                status = "日期异常"
+            elif status == "人工修订":
+                pass
+            elif report.get("error"):
+                status = "缓存"
+            elif budget is None:
+                status = "历史档案"
+            elif age > budget:
+                status = "已过期"
+            if status not in ("已校验", "格式通过", "历史档案"):
+                issues.append(code)
+            rows[code] = {"age": age, "limit": budget, "status": status}
+    checks = [c["name"] for c in data.get("checks", []) if not c.get("ok")]
+    return {"asof": str(today), "rows": rows, "issues": issues, "checks": checks}

@@ -41,6 +41,13 @@ days = Table(
     Column("size", Integer),
     Column("data", LargeBinary, nullable=False),
 )
+health = Table(
+    "fx_health",
+    store.schema,
+    Column("symbol", String, primary_key=True),
+    Column("day", String, primary_key=True),
+    Column("report", JSON, nullable=False),
+)
 jobs = Table(
     "fx_m1_job",
     store.schema,
@@ -98,6 +105,10 @@ def save_day(symbol, day, rows):
     # Holes within the observed range are candidates, not guaranteed outages.
     gaps = (rows[-1]["t"] - rows[0]["t"]) // 60 + 1 - len(rows)
     with store.engine.begin() as db:
+        # A prior audit cannot describe a changed or manually replaced page.
+        db.execute(
+            health.delete().where(health.c.symbol == symbol, health.c.day == day)
+        )
         db.execute(days.delete().where(days.c.symbol == symbol, days.c.day == day))
         db.execute(
             insert(days).values(
@@ -382,6 +393,12 @@ async def remove(plan: Removal, request: Request):
     if request.app.state.archive.active or request.app.state.archive.writing.locked():
         raise HTTPException(409, "下载任务正在运行")
     with store.engine.begin() as db:
+        db.execute(
+            health.delete().where(
+                health.c.symbol.in_(plan.symbols),
+                health.c.day.between(str(plan.start), str(plan.end)),
+            )
+        )
         result = db.execute(
             days.delete().where(
                 days.c.symbol.in_(plan.symbols),

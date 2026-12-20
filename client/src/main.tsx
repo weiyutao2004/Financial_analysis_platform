@@ -24,6 +24,7 @@ import { Spot } from "./Spot";
 import { Carry } from "./Carry";
 import { Benchmarks } from "./Benchmarks";
 import { Candles } from "./Candles";
+import { useLatestMarket } from "./useDashboard";
 import { Funds, empty } from "./Research";
 import { Backtest } from "./Backtest";
 import "./style.css";
@@ -39,6 +40,13 @@ import { Trading } from "./Trading";
 import { Gate, type Session, type Update } from "./Account";
 import { Admin } from "./Admin";
 import { tr } from "./i18n";
+const following = [
+  "研究工作台",
+  "离岸行情",
+  "货币对行情",
+  "市场概览",
+  "数据源",
+];
 const replays = ["历史模拟", "分钟回放", "人机对战", "交易复盘"];
 const personal = [
   ["我的首页", LayoutDashboard, ["研究工作台"]],
@@ -127,6 +135,7 @@ function App({
 
   const [fund, choose] = useState("");
   const [charts, setCharts] = useState({ bonds: "", futures: "" });
+  const [spotPage, showSpotPage] = useState(0);
   const [session, update] = useState(empty);
   const [active, setActive] = useState<string>(() => {
     try {
@@ -157,12 +166,18 @@ function App({
     setWatch(next);
     persist({ watch: next.map(pairName) });
   };
-  const [market, setMarket] = useState<Market>();
+  const [selected, setMarket] = useState<Market>();
   const [book, setBook] = useState<Book>({ version: 0, bonds: [] });
   const [editing, setEdit] = useState<Instrument>();
   const [editId, startEdit] = useState(0);
   const [busy, setBusy] = useState(true);
   const [status, notify] = useState("");
+  const follows = following.includes(active);
+  const { latest, failed } = useLatestMarket(selected, follows && !busy);
+  const market = follows ? latest : selected;
+  useEffect(() => {
+    if (!selected && latest && !busy) setMarket(latest);
+  }, [selected, latest, busy]);
   const [saving, lock] = useState(false);
   async function load(id?: string, refresh = false) {
     setBusy(true);
@@ -172,10 +187,17 @@ function App({
       setMarket(m);
       if (refresh)
         notify(
-          "采集完成 · " +
-            Object.values(m.reports).filter((r) => r.state === "已校验")
-              .length +
-            " 个来源通过基础校验",
+          tr("采集完成") +
+            " · #" +
+            m.id +
+            (m.quality
+              ? " · " +
+                tr("需关注") +
+                " " +
+                m.quality.issues.length +
+                " / " +
+                Object.keys(m.quality.rows).length
+              : ""),
         );
     } catch (e) {
       notify((e as Error).message);
@@ -205,6 +227,8 @@ function App({
     } catch {}
     if (replays.includes(active) && !market && !replays.includes(page) && !busy)
       void load();
+    if (page === "离岸行情" && charts.futures.startsWith("SGX-"))
+      setCharts({ ...charts, futures: "" });
     setActive(page);
     visit((h) => [page, ...h.filter((x) => x !== page)]);
     window.scrollTo(0, 0);
@@ -249,10 +273,11 @@ function App({
     .filter((k) => !["研究工作台", "市场概览"].includes(k))
     .slice(0, 4);
   const problem =
+    !market?.quality &&
     market &&
     ["cn", "cdb", "us", "zero", "fx"].some(
       (k) =>
-        market.reports[k].state !== "已校验" ||
+        market.reports[k]?.state !== "已校验" ||
         (Date.now() - Date.parse(market.reports[k].last)) / 86400000 > 6,
     );
   const edit = (b: Instrument) => {
@@ -260,23 +285,25 @@ function App({
     setEdit(b);
     go("单券定价");
   };
-  const stale =
-    market &&
-    [
-      market.credit?.reports,
-      market.onshore?.reports,
-      market.benchmarks?.reports,
-    ].some(
-      (reports) =>
-        reports &&
-        Object.values(reports).some(
-          (r) => r.state === "缓存" || r.state === "已过期",
-        ),
-    );
+  const stale = market?.quality
+    ? market.quality.issues.length > 0
+    : market &&
+      [
+        market.credit?.reports,
+        market.onshore?.reports,
+        market.benchmarks?.reports,
+      ].some(
+        (reports) =>
+          reports &&
+          Object.values(reports).some(
+            (r) => r.state === "缓存" || r.state === "已过期",
+          ),
+      );
   const adminPage = nav[group][0] === "管理后台";
   const live = active === "盘中模拟";
   const training = replays.includes(active);
-  const old = market && market.id !== market.versions[0].id;
+  const newer = !!(market && latest && latest.id > market.id);
+  const old = market && (newer || market.id !== market.versions[0].id);
   const props = { book, save, edit, notify };
   return (
     <div className="workspace">
@@ -311,11 +338,13 @@ function App({
                 ? "历史模拟"
                 : live
                   ? "盘中服务"
-                  : market
-                    ? "已连接"
-                    : "等待数据",
+                  : failed
+                    ? "连接异常"
+                    : market
+                      ? "快照已加载"
+                      : "等待数据",
             )}
-            　·　v0.12.0
+            　·　v0.12.1
           </span>
         </div>
       </div>
@@ -349,11 +378,14 @@ function App({
                     value={market.id}
                     onChange={(e) => load(e.target.value)}
                   >
-                    {market.versions.map((v, i) => (
-                      <option value={v.id} key={v.id}>
-                        {i === 0 ? "最新快照" : "历史 #" + v.id}　{time(v.asof)}
-                      </option>
-                    ))}
+                    {(newer ? latest!.versions : market.versions).map(
+                      (v, i) => (
+                        <option value={v.id} key={v.id}>
+                          {i === 0 ? "最新快照" : "历史 #" + v.id}　
+                          {time(v.asof)}
+                        </option>
+                      ),
+                    )}
                   </select>
                   <ChevronDown size={14} />
                 </label>
@@ -397,6 +429,17 @@ function App({
               <LiveDesk />
             </div>
           )}
+          {failed && (
+            <p className="warning">
+              {tr("自动检查快照失败，保留当前数据，稍后重试。")}
+            </p>
+          )}
+          {newer && !training && !live && !adminPage && (
+            <button className="strategy-info" onClick={() => load()}>
+              {tr("行情已更新，当前研究仍使用快照")} #{market!.id} ·{" "}
+              {tr("读取最新快照")} #{latest!.id}
+            </button>
+          )}
           {!training &&
             !live &&
             !adminPage &&
@@ -417,8 +460,10 @@ function App({
             </div>
           )}
           {market ? (
-            <div key={market.id}>
+            <div key={selected?.id}>
               {pages.map((page) => {
+                const market =
+                  (following.includes(page) ? latest : selected) ?? latest!;
                 if (
                   page === "盘中模拟" ||
                   replays.includes(page) ||
@@ -439,7 +484,10 @@ function App({
                           watch={watch}
                           open={open}
                           quote={quote}
-                          go={go}
+                          go={(dest) => {
+                            if (dest === "离岸行情") showSpotPage((n) => n + 1);
+                            go(dest);
+                          }}
                           showAA={() => {
                             openCredit((n) => n + 1);
                             go("信用债");
@@ -471,6 +519,7 @@ function App({
                       )}
                       {page === "货币对行情" && (
                         <FxMarket
+                          mode={user.prefs.fxMode ?? "blend"}
                           analyze={() => research({ pair, topic: "market" })}
                           m={market}
                           pair={pair}
@@ -491,8 +540,9 @@ function App({
                       {page === "离岸行情" && (
                         <Candles
                           m={market}
-                          key={charts.futures}
+                          key={charts.futures + spotPage}
                           offshore
+                          mode={user.prefs.fxMode ?? "blend"}
                           initial={charts.futures}
                         />
                       )}

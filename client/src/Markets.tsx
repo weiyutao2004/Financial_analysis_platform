@@ -41,7 +41,9 @@ export function Overview({ m, go }: Props) {
   const [term, setTerm] = useState<string>("1年");
   const [spread, setSpread] = useState<string>(spreads[0]);
   const key = view === "美国国债" ? "us" : "cn";
-  const dates = days(m, key);
+  const dates = days(m, key).filter(
+    (day) => view !== "中债对比" || m.series.cdb?.[day],
+  );
   const latest = dates.at(-1)!;
   const prev = dates.at(
     -1 - ({ "1期": 1, "5期": 5, "21期": 21 }[interval] || 1),
@@ -107,11 +109,12 @@ export function Overview({ m, go }: Props) {
             <button
               className="card"
               key={k}
-              onClick={() => go(fx ? "外汇套息" : "收益率曲线")}
+              onClick={() => go(fx ? "离岸行情" : "收益率曲线")}
             >
               <div className="card-top">
                 {title}
-                <span>{data.at(-1)?.slice(5) ?? "缺失"}</span>
+                {fx && " · " + tr("历史参考价")}
+                <span>{data.at(-1) ?? "缺失"}</span>
               </div>
               <strong>
                 {fmt(values.at(-1), 4)}
@@ -186,6 +189,9 @@ export function Overview({ m, go }: Props) {
             />
           }
         >
+          <small>
+            {tr("最近观测")} · {latest ?? "—"}
+          </small>
           <div className="tenor-row head">
             <span>{key === "us" ? "美债" : "国债"}</span>
             <span>收益率 %</span>
@@ -455,6 +461,7 @@ export function Sources({ m }: { m: Market }) {
   ] as const;
   const catalog = groups.flatMap(([scope, label, map]) =>
     Object.entries(map ?? {}).map(([k, r]) => ({
+      check: m.quality?.rows[scope + "." + k],
       scope: scope as Scope,
       label,
       k,
@@ -464,11 +471,13 @@ export function Sources({ m }: { m: Market }) {
   const reports = catalog.map((x) => x.r);
   const valid = (s: string) => ["已校验", "格式通过"].includes(s);
   const shown = catalog.filter(
-    ({ scope, label, k, r }) =>
+    ({ scope, label, k, r, check }) =>
       (group === "all" ||
         group === scope ||
-        (group === "issue" && !valid(r.state))) &&
-      [k, label, r.name, tr(label), tr(r.name), r.state]
+        (group === "issue" &&
+          !valid(check?.status ?? r.state) &&
+          (check?.status ?? r.state) !== "历史档案")) &&
+      [k, label, r.name, tr(label), tr(r.name), r.state, check?.status]
         .join(" ")
         .toLowerCase()
         .includes(text.trim().toLowerCase()),
@@ -486,6 +495,19 @@ export function Sources({ m }: { m: Market }) {
           </button>
         }
       >
+        {m.quality && (
+          <div className="toolbar">
+            <small>
+              {tr("时效检查")} · {m.quality.asof} UTC　{tr("需关注")}{" "}
+              {m.quality.issues.length} / {catalog.length}
+            </small>
+            <small>
+              {tr(
+                "按来源更新频率检查。历史快照按采集日评估，固定档案不计过期。",
+              )}
+            </small>
+          </div>
+        )}
         <div className="tools source-filters">
           <input
             type="search"
@@ -516,6 +538,7 @@ export function Sources({ m }: { m: Market }) {
                   "指标",
                   "来源",
                   "最近观测",
+                  "间隔 / 阈值（天）",
                   "记录数",
                   "状态",
                   "快照数据",
@@ -525,7 +548,7 @@ export function Sources({ m }: { m: Market }) {
               </tr>
             </thead>
             <tbody>
-              {shown.map(({ scope, k, label, r }) => (
+              {shown.map(({ scope, k, label, r, check }) => (
                 <tr key={scope + k}>
                   <td>{tr(label)}</td>
                   <td>
@@ -537,14 +560,29 @@ export function Sources({ m }: { m: Market }) {
                     </a>
                   </td>
                   <td>{r.last || "—"}</td>
+                  <td>
+                    {check?.age != null && check.limit != null
+                      ? check.age + " / " + check.limit
+                      : "—"}
+                  </td>
                   <td>{r.count}</td>
                   <td>
                     <span
                       title={r.error}
-                      className={"tag " + (valid(r.state) ? "" : "warn")}
+                      className={
+                        "tag " +
+                        (valid(check?.status ?? r.state)
+                          ? ""
+                          : check?.status === "历史档案"
+                            ? "neutral"
+                            : "warn")
+                      }
                     >
-                      {tr(r.state)}
+                      {tr(check?.status ?? r.state)}
                     </span>
+                    {r.error && (
+                      <small className="source-reason">{tr(r.error)}</small>
+                    )}
                   </td>
                   <td>
                     <SourceActions

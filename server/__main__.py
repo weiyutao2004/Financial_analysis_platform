@@ -39,7 +39,10 @@ def main():
             accounts.setup()
         if not {"credit", "benchmarks"}.issubset(store.market() or {}):
             print("初次启动或数据升级，正在采集公开数据…", flush=True)
-            sync.sync()
+            try:
+                sync.sync()
+            except sync.SourcesUnavailable as exc:
+                print(str(exc), flush=True)
         uvicorn.run(
             "server.main:app", host="127.0.0.1", port=args.port, proxy_headers=False
         )

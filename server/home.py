@@ -109,18 +109,20 @@ class Dashboard:
                     prices = await daily(api, s)
                     if self.feed.cfg != cfg:
                         return
-                    if prices:
-                        self.cache[s] = prices
-                        self.version += 1
+                    previous = self.cache.get(s, {})
+                    if not prices or (previous and max(prices) < max(previous)):
+                        raise ValueError("missing or regressing daily closes")
+                    self.cache[s] = dict(sorted((previous | prices).items())[-90:])
+                    self.version += 1
                     now = time()
                     self.expires[s] = min(
                         now + 3600, (int(now) // 86400 + 1) * 86400 + 30
                     )
                 except oanda.READ_ERRORS:
                     self.expires[s] = time() + 60
-                    if self.source == cfg:
+                    if self.source == self.feed.cfg == cfg:
                         fallback = await asyncio.to_thread(cached_closes, s)
-                        if self.source == cfg and fallback:
+                        if self.source == self.feed.cfg == cfg and fallback:
                             self.cache[s] = {**fallback, **self.cache.get(s, {})}
                             self.version += 1
                 await asyncio.sleep(0.2)

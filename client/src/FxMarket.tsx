@@ -2,7 +2,13 @@ import type { Preferences, Update } from "./Account";
 import { yieldSource } from "./fundHistory";
 import { names } from "./common";
 import { tr } from "./i18n";
-import { display, type Point, type Display, type FxMode } from "./homeFx";
+import {
+  display,
+  offshoreReference,
+  type Point,
+  type Display,
+  type FxMode,
+} from "./homeFx";
 import { useDashboard } from "./useDashboard";
 import { useMemo, useState } from "react";
 import { ArrowLeftRight, ArrowRight, Star } from "lucide-react";
@@ -93,6 +99,7 @@ export function PairPicker({
 type Props = { m: Market; open: (p: Pair) => void; watch: Pair[] };
 export function FxMarket({
   analyze,
+  mode,
   m,
   open,
   watch,
@@ -101,14 +108,19 @@ export function FxMarket({
   change,
 }: Props & {
   analyze: () => void;
+  mode: FxMode;
   toggle: (p: Pair) => void;
   pair: Pair;
   change: (p: Pair) => void;
 }) {
   const [period, set] = useState("日线");
-  const [view, display] = useState("K 线");
-  const history = rates(m, pair),
-    title = pairName(pair);
+  const [view, setView] = useState("K 线");
+  const title = pairName(pair);
+  const currentMode = m.versions[0]?.id === m.id ? mode : "history";
+  const update = useDashboard(currentMode !== "history");
+  const reference = useMemo(() => rates(m, pair), [m, pair]);
+  const quote = display(title, reference, currentMode, update);
+  const history = quote.data;
   const bars = aggregate(
     history.map(({ day, value }) => ({
       start: day,
@@ -162,14 +174,14 @@ export function FxMarket({
       </Panel>
       {last ? (
         <Panel
-          title={title + " · 历史参考价"}
+          title={title + " · " + tr(stateLabels[quote.state])}
           actions={
             <>
               {period !== "日线" && (
                 <Tabs
                   options={["K 线", "折线"]}
                   value={view}
-                  onChange={display}
+                  onChange={setView}
                 />
               )}
               <Tabs
@@ -199,15 +211,26 @@ export function FxMarket({
             ma={[]}
           />
           <p>
-            美联储 H.10 公开副本，同日按每美元报价折算。每个报价日仅一笔观测，周
-            K、月 K
+            {last.source && (
+              <b>
+                {last.source} · {last.day} UTC　
+              </b>
+            )}
+            {tr(
+              "参考价源自 H.10，补充行情使用 OANDA。试算与研究仍按所选快照。",
+            )}{" "}
+            每个报价日仅一笔观测，周 K、月 K
             由日参考价聚合，不含盘中高低点。变动率按所选期收值与最新报价计算，末期可能尚未结束。
             {history[0].day} 至 {last.day}，共 {history.length} 条。
           </p>
         </Panel>
       ) : (
         <div className="warning">
-          该快照没有可配对的同日汇率，请刷新数据或在即期套息中导入文件。
+          {tr(
+            currentMode === "oanda"
+              ? "暂无该货币对的共享报价，请检查订阅或切换首页汇率来源。"
+              : "该快照没有可配对的同日汇率，请刷新数据或在即期套息中导入文件。",
+          )}
         </div>
       )}
     </>
@@ -224,7 +247,12 @@ const stateLabels = {
 };
 function quoteLabel(d: Display) {
   const q = d.tick;
-  const tm = q ? new Date(q.ts * 1000).toISOString().slice(11, 19) : "";
+  const tm = q
+    ? new Date(q.ts * 1000)
+        .toISOString()
+        .slice(d.state === "live" ? 11 : 5, 19)
+        .replace("T", " ")
+    : "";
   return (
     <span
       className={"tag ticker " + d.state}
@@ -304,11 +332,7 @@ export function Workbench({
   function currency(key: string, pair: Pair) {
     if (!seriesCache.has(key)) {
       const historical =
-        key === "USD/CNH"
-          ? Object.entries(m.series.fx ?? {})
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([day, x]) => ({ day, value: x[0] }))
-          : rates(m, pair);
+        key === "USD/CNH" ? offshoreReference(m.series.fx) : rates(m, pair);
       seriesCache.set(key, historical);
     }
     return display(key, seriesCache.get(key)!, mode, update);
@@ -443,6 +467,12 @@ export function Workbench({
         )}
         <div className="toolbar">
           <span className="muted">
+            {fxData && fxData.state !== "live" && (
+              <>
+                {fxData.state === "reference" ? tr("历史参考价") : last?.day}{" "}
+                ·{" "}
+              </>
+            )}
             {tr("近 5 期变化")}　
             {move == null
               ? "—"
@@ -538,6 +568,37 @@ export function Workbench({
           )}
         </div>
       </div>
+      {!old && mode !== "history" && (
+        <div className="toolbar">
+          <small className="muted">
+            {tr(
+              !update
+                ? "正在连接行情服务…"
+                : update.transport === "offline"
+                  ? "行情连接中断，正在重试"
+                  : !Object.keys(update.pairs).length
+                    ? "暂无共享报价，请检查行情接入和首页实时设置"
+                    : update.transport === "http"
+                      ? "实时通道暂不可用，已切换至 HTTP 轮询"
+                      : "已连接行情服务",
+            )}
+            {update && (
+              <>
+                {" "}
+                ·{" "}
+                {
+                  Object.values(update.pairs).filter((q) => q.state === "live")
+                    .length
+                }{" "}
+                / {Object.keys(update.pairs).length} {tr("实时")}
+              </>
+            )}
+          </small>
+          <button onClick={() => go("离岸行情")}>
+            {tr("离岸行情")} · USD/CNH <ArrowRight size={14} />
+          </button>
+        </div>
+      )}
       <div className="desk-cards">{cards.map(widget)}</div>
       <small className="muted">
         {old
@@ -545,7 +606,7 @@ export function Workbench({
           : mode === "history"
             ? null
             : tr(
-                "虚线为 OANDA 补充行情，按 UTC 日收盘。实时点使用买卖中间价。参考价与收盘时点不同，套息试算仍使用原快照。",
+                "OANDA 补充行情按 UTC 日收盘，实时点为买卖中间价。USD/CNY 是在岸参考价，离岸行情请选 USD/CNH。套息试算使用原快照。",
               )}
       </small>
       <div className="tools">

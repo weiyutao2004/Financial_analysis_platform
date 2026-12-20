@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useRef, useState, useEffect } from "react";
 import { Clock3, RefreshCw } from "lucide-react";
 import { api, Panel, Metrics, fmt, time } from "./common";
 import { tr } from "./i18n";
@@ -43,12 +43,14 @@ type RecordRow = {
   before?: number;
   removed?: number;
   snapshot?: number;
+  problems?: string[];
 };
 type Report = {
   config: Config;
   symbols: string[];
   current?: RecordRow;
   manual: boolean;
+  queued: boolean;
   logs: RecordRow[];
   issues: RecordRow[];
   errors: RecordRow[];
@@ -150,19 +152,24 @@ export function Maintenance() {
     [notice, say] = useState(""),
     [busy, set] = useState(false),
     [filter, pick] = useState("");
+  const version = useRef(0);
   async function load() {
-    show(await api<Report>(endpoint));
+    const id = ++version.current;
+    const result = await api<Report>(endpoint);
+    if (id === version.current) show(result);
   }
   useEffect(() => {
     let active = true;
-    const refresh = () =>
+    const refresh = () => {
+      const id = ++version.current;
       api<Report>(endpoint)
         .then((r) => {
-          if (active) show(r);
+          if (active && id === version.current) show(r);
         })
         .catch((e) => {
-          if (active) fail(e.message);
+          if (active && id === version.current) fail(e.message);
         });
+    };
     void refresh();
     const timer = setInterval(refresh, 5000);
     return () => {
@@ -172,7 +179,10 @@ export function Maintenance() {
   }, []);
   if (!report) return <p>{error || tr("读取中")}</p>;
   const cfg = draft ?? init(report);
+  const runnable = cfg.snapshots || cfg.pairs.some((p) => p.archive);
   const patch = (next: Partial<Config>) => {
+    if (busy) return;
+    fail("");
     edit({ ...cfg, ...next });
     say("");
   };
@@ -186,7 +196,7 @@ export function Maintenance() {
   ) {
     const confirmRetention = cfg.pairs.some((p) => p.archive && p.keep > 0);
     if (
-      op === "save" &&
+      (op === "save" || op === "run") &&
       confirmRetention &&
       !confirm(
         tr(
@@ -206,6 +216,7 @@ export function Maintenance() {
       )
     )
       return;
+    version.current++;
     set(true);
     fail("");
     say("");
@@ -213,13 +224,18 @@ export function Maintenance() {
       if (op === "compare") {
         compare([]);
         compare(await api<Compare[]>(endpoint + "/compare", {}));
-      } else if (op === "save") {
-        await api(endpoint, { config: cfg, confirmRetention }, "PUT");
+      } else if (op === "save" || op === "run") {
+        await api(
+          endpoint,
+          { config: cfg, confirmRetention, runNow: op === "run" },
+          "PUT",
+        );
+        say(
+          op === "save" ? "维护设置已保存" : "已保存并提交任务，请查看维护日志",
+        );
+        await load();
         edit(undefined);
-        say("维护设置已保存");
-      } else if (op === "run") {
-        await api(endpoint + "/run", {});
-        say("已请求追赶下载和核对");
+        return;
       } else if (op === "inspect" && row) {
         const result = await api<RecordRow>(endpoint + "/inspect", {
           symbol: row.symbol,
@@ -286,13 +302,38 @@ export function Maintenance() {
             {tr("读取状态")}
           </button>
           <button
-            disabled={busy || !!draft || !cfg.enabled}
-            onClick={() => send("run")}
+            type="submit"
+            form="maintenance-plan"
+            disabled={busy || !draft}
+            className="primary"
           >
-            {tr("立即执行")}
+            {tr("保存维护设置")}
+          </button>
+          <button
+            type="submit"
+            form="maintenance-plan"
+            value="run"
+            disabled={busy}
+          >
+            {tr(draft ? "保存并立即执行" : "立即执行")}
           </button>
         </div>
       </div>
+      <div className="strategy-info" role="status">
+        {draft && <b>{tr("有尚未保存的更改")} · </b>}
+        {tr(
+          !runnable
+            ? "请先勾选历史存储或每日同步多市场快照"
+            : report.queued
+              ? "已排队或执行中"
+              : !cfg.enabled
+                ? "自动维护已暂停。立即执行仅运行一次，不会启用定时任务或清理历史。"
+                : "首页实时报价与历史存储独立，公开参考价随多市场快照更新。",
+        )}
+      </div>
+      {busy && (
+        <small role="status">{tr("处理中，正在等待当前任务完成")}</small>
+      )}
       <Metrics
         items={[
           [
@@ -362,7 +403,11 @@ export function Maintenance() {
       {report.errors.map((r, i) => (
         <p className="warning" key={i}>
           {name(r.symbol)} · {tr(labels[r.kind])} · {tr(r.error || "")} ·{" "}
-          {tr("自动重试")} {moment(r.retry)}
+          {report.config.enabled && (
+            <>
+              {tr("自动重试")} {moment(r.retry)}
+            </>
+          )}
         </p>
       ))}
       {error && (
@@ -376,10 +421,20 @@ export function Maintenance() {
         </div>
       )}
       <form
+        id="maintenance-plan"
         className="stack"
         onSubmit={(e) => {
           e.preventDefault();
-          void send("save");
+          const run =
+            (
+              (e.nativeEvent as SubmitEvent)
+                .submitter as HTMLButtonElement | null
+            )?.value === "run";
+          if (run && !runnable) {
+            fail("请先勾选历史存储或每日同步多市场快照");
+            return;
+          }
+          void send(run ? "run" : "save");
         }}
       >
         <Panel
@@ -387,13 +442,15 @@ export function Maintenance() {
           actions={
             <span className={"tag " + (report.config.enabled ? "" : "neutral")}>
               {tr(
-                report.manual
-                  ? "手动任务优先"
-                  : current
-                    ? labels[current.kind]
-                    : report.config.enabled
-                      ? "自动维护已启用"
-                      : "自动维护已暂停",
+                draft
+                  ? "有尚未保存的更改"
+                  : report.manual
+                    ? "手动任务优先"
+                    : current
+                      ? labels[current.kind]
+                      : report.config.enabled
+                        ? "自动维护已启用"
+                        : "自动维护已暂停",
               )}{" "}
               {current && name(current.symbol)} {current?.day}
             </span>
@@ -407,11 +464,26 @@ export function Maintenance() {
                 change={(enabled) => patch({ enabled })}
               />
               <small>
-                实时订阅在「行情接入」管理。首页展示与历史存储可分开选择。
+                {tr(
+                  "实时订阅在「行情接入」管理。首页展示与历史存储可分开选择。",
+                )}
+              </small>
+            </div>
+            <div className="tools">
+              <Check
+                value={cfg.snapshots}
+                label="每日同步多市场快照"
+                change={(snapshots) => patch({ snapshots })}
+              />
+              {cfg.snapshots && clock("snapshotAt", "快照时间")}
+              <small>
+                {tr("更新债券、基金和公开汇率，可独立于 OANDA 执行。")}
               </small>
             </div>
             {!cfg.pairs.length ? (
-              <p className="warning">请先在行情接入配置所选品种</p>
+              <p className="muted">
+                {tr("如需实时报价和分钟存储，请先在行情接入配置品种。")}
+              </p>
             ) : (
               <div className="scroll">
                 <table>
@@ -532,14 +604,6 @@ export function Maintenance() {
               {clock("audit", "每日核对")}
               {number("recent", "每日核对天数", 1, 30)}
               {number("weekly", "周日核对天数（0 关闭）", 0, 365)}
-            </div>
-            <div className="tools">
-              <Check
-                value={cfg.snapshots}
-                label="每日同步多市场快照"
-                change={(snapshots) => patch({ snapshots })}
-              />
-              {cfg.snapshots && clock("snapshotAt", "快照时间")}
             </div>
             <small>
               服务重启后自动追赶。启用后会立即处理到期任务。核对使用完整 UTC
@@ -685,13 +749,20 @@ export function Maintenance() {
                   </td>
                   <td>{r.checked ? r.bad + " / " + r.checked : "—"}</td>
                   <td>
-                    {r.error
-                      ? tr(r.error)
-                      : r.snapshot
-                        ? "#" + r.snapshot
-                        : r.removed != null
-                          ? tr("清理天数") + " " + r.removed
-                          : "—"}
+                    {r.error ? (
+                      tr(r.error)
+                    ) : r.snapshot ? (
+                      <span title={r.problems?.join(", ")}>
+                        #{r.snapshot}{" "}
+                        {r.problems?.length
+                          ? " · " + tr("需关注") + " " + r.problems.length
+                          : ""}
+                      </span>
+                    ) : r.removed != null ? (
+                      tr("清理天数") + " " + r.removed
+                    ) : (
+                      "—"
+                    )}
                   </td>
                 </tr>
               ))}

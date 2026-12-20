@@ -87,7 +87,7 @@ location / {
 
 ## 6. v0.12.0 的 Linux 安装与守护
 
-现有安装可继续使用原启动方式。调度器随 FastAPI 启动，计划在数据库中保存，浏览器退出不影响运行。每个数据库保持一个服务进程，无需额外创建下载用的 cron 或第二个应用实例。Nginx 按第 3 节同时代理 `/api/home/ws` 和 `/api/live/ws`，关闭代理缓存。后端只绑定 127.0.0.1。
+现有安装可继续使用原启动方式。调度器随 FastAPI 启动，计划在数据库中保存，浏览器退出不影响运行。每个数据库保持一个服务进程，无需额外创建下载用的 cron 或第二个应用实例。Nginx 按第 3 节同时代理 `/api/home/ws` 和 `/api/live/ws`，关闭代理缓存。后端只绑定 127.0.0.1。首页可降级到同源只读 HTTP 接口 `/api/home/quotes`，新快照检查使用 `/api/market/latest`。两者均沿用登录和工作区校验，请确保代理保留 `X-Workspace` 并禁用缓存。盘中模拟仍需 WebSocket。
 
 仓库提供可选的 systemd 配置。以下步骤针对使用 systemd 的 Debian / Ubuntu，以及已准备好的专用非 root 账户 `hengchuan`。请先安装 Python 3.12、venv、Node.js 24、npm 和与 PostgreSQL 服务器匹配的客户端工具。将仓库置于 `/opt/hengchuan`。更新已有实例前先停服并制作可恢复备份。
 

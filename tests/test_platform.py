@@ -199,3 +199,18 @@ def test_snapshot_isolation(client):
         client.get("/api/market?snapshot=" + str(first["id"])).json()["asof"]
         == "2026-12-17"
     )
+
+
+def test_offshore_recent_marks_fill_only_missing_dates(monkeypatch):
+    requested = []
+
+    def fetch(key, today, day):
+        requested.append(str(day))
+        return ({str(day): [7.01]} if day.day != 3 else {}), {}
+
+    monkeypatch.setattr(market, "fetch", fetch)
+    old = {"2026-04-05": [7.05], "2026-04-02": [7.02]}
+    result = market.recent_fx(date(2026, 4, 6), old, days=4)
+    assert sorted(requested) == ["2026-04-03", "2026-04-04"]
+    assert result == {**old, "2026-04-04": [7.01]}
+    assert len(old) == 2

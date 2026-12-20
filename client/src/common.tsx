@@ -67,6 +67,15 @@ export type BenchmarkReport = Omit<Feed, "age"> & {
   kind: "policy" | "sora";
 };
 export type Market = {
+  quality?: {
+    asof: string;
+    rows: Record<
+      string,
+      { age: number | null; limit: number | null; status: string }
+    >;
+    issues: string[];
+    checks: string[];
+  };
   revision?: {
     base: number;
     dataset?: string;
@@ -138,12 +147,14 @@ export async function api<T>(
   path: string,
   data?: unknown,
   method = "POST",
+  signal?: AbortSignal,
 ): Promise<T> {
   const file = data instanceof File;
   const session = workspace;
   if (path === "session/check" && !session) return undefined as T;
   const r = await fetch("/api/" + path, {
     method: data === undefined ? "GET" : method,
+    signal,
     headers: {
       "X-Bond-Desk": "1",
       "X-Workspace": session,

@@ -35,6 +35,7 @@ from . import (
     home,
     maintenance,
     onshore,
+    quality,
     spot,
     store,
     training,
@@ -45,7 +46,7 @@ from .analytics import Bond, Book, Carry, analyze, carry, model_bonds, price
 from .lab import router as lab_router
 from .live import Feed
 from .live import router as live_router
-from .sync import sync
+from .sync import SourcesUnavailable, sync
 
 # BOND_USERS is an explicit compatibility option for local API clients only.
 users = json.loads(os.getenv("BOND_USERS", "{}")) if not accounts.PUBLIC else {}
@@ -158,6 +159,7 @@ def authorize(request):
             and path
             not in (
                 "/api/market",
+                "/api/market/latest",
                 "/api/session/check",
                 "/api/logout",
                 "/api/preferences",
@@ -253,15 +255,38 @@ def quotation(fn, *args):
         raise HTTPException(422, "计算失败，请检查债券日期、价格及收益率范围") from exc
 
 
+@app.get("/api/market/latest")
+def latest_market():
+    versions = store.versions()
+    return {
+        "id": versions[0]["id"] if versions else None,
+        "today": str(datetime.now(UTC).date()),
+    }
+
+
+@app.get("/api/home/quotes")
+async def home_quotes(request: Request):
+    # Same shared read-only projection and permissions as the home WebSocket.
+    message, _ = await request.app.state.dashboard.message(None)
+    return message
+
+
 @app.get("/api/market")
 def market(snapshot: int | None = None):
     data = store.market(snapshot)
     if data is None:
         raise HTTPException(404, "尚无行情，请先同步数据")
+    versions = store.versions()
+    audit_day = (
+        datetime.now(UTC).date()
+        if versions and data["id"] == versions[0]["id"]
+        else datetime.fromisoformat(data["asof"]).date()
+    )
     extended = onshore.extended_funds(data)
     return dict(
         **data,
-        versions=store.versions(),
+        versions=versions,
+        quality=quality.audit(data, audit_day),
         domesticHistory=extended,
         fundYields=fund_rates.catalog(data.get("research", {}), extended),
         models=quotation(analyze, model_bonds(data), 0)["rows"],
@@ -275,6 +300,8 @@ def refresh():
     try:
         data = sync()
         return {"id": data["id"]}
+    except SourcesUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
     finally:
         refresh_lock.release()
 

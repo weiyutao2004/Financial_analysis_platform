@@ -430,3 +430,150 @@ def test_pair_directory_uses_account_instruments_and_does_not_apply(site, monkey
     res = new("admin").post("/api/admin/oanda", json={"symbols": "", "lookup": True})
     assert res.json() == {"symbols": ["EUR_USD", "USD_CNH"]}
     assert feed.cfg.symbols == (SYMBOL,)
+
+
+def test_save_and_run_once_while_paused(site, monkeypatch):
+    host, new = site
+    feed = host.app.state.feed
+    feed.cfg = oanda.Settings("fixture", symbols=(SYMBOL,))
+    admin = new("admin")
+    w = host.app.state.maintenance
+    # Hold the queue until after reconstructing its persisted state.
+    monkeypatch.setattr(w, "closing", True)
+    w.wake.set()
+    monkeypatch.setattr(m, "time", lambda: NOW)
+    assert admin.put(BASE, json={"config": {}, "runNow": True}).status_code == 422
+    cfg = {
+        "enabled": False,
+        "lookback": 1,
+        "weekly": 0,
+        "daily": "22:30",
+        "audit": "23:00",
+        "pairs": [{"symbol": SYMBOL, "archive": True, "keep": 1}],
+    }
+    body = {"config": cfg, "runNow": True}
+    assert admin.put(BASE, json=body).status_code == 422
+    assert admin.put(BASE, json=dict(body, confirmRetention=True)).is_success
+    report = admin.get(BASE).json()
+    assert report["queued"] and not report["config"]["enabled"]
+    tasks = []
+
+    async def record(self, client, kind, pair, day, stamp):
+        tasks.append((kind, day, stamp))
+        return {"status": "ok"}
+
+    monkeypatch.setattr(m.Worker, "execute", record)
+    for n in range(5):
+        asyncio.run(worker().tick(None, NOW + 86400 * n))
+    assert tasks == [("minutes", DAY2, NOW), ("daily", DAY, NOW), ("audit", DAY, NOW)]
+    assert not admin.get(BASE).json()["queued"]
+    assert not worker().cfg.enabled
+
+
+def test_run_once_failure_does_not_repeat_in_background(site, monkeypatch):
+    monkeypatch.setattr(m, "time", lambda: NOW)
+
+    def unavailable():
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr(m, "sync", unavailable)
+    w = worker()
+    w.configure(m.Schedule(snapshots=True), force=True)
+    assert asyncio.run(w.tick(None, NOW))
+    assert not asyncio.run(worker().tick(None, NOW + 3600))
+    assert not asyncio.run(worker().tick(None, NOW + 86400))
+    assert "snapshot" in worker().progress and "_once" not in worker().progress
+
+
+def test_snapshot_quality_all_groups_and_archives(monkeypatch):
+    from server import quality
+
+    good = {"state": "格式通过", "count": 1, "last": DAY}
+    data = {
+        "id": 7,
+        "research": {"reports": {"spot": {**good, "state": "历史档案"}, "usd": good}},
+        "onshore": {"reports": {"h10": good}},
+        "benchmarks": {"reports": {"JPY": good}},
+        "credit": {"reports": {"AA": {**good, "error": "network"}}},
+        "reports": {"monthly": good},
+        "checks": [{"name": "check", "ok": False}],
+    }
+    out = quality.audit(data, date(2025, 3, 12))
+    assert set(out["issues"]) == {"research.usd", "credit.AA", "benchmarks.JPY"}
+    assert out["rows"]["onshore.h10"]["age"] == 9
+    assert out["rows"]["research.spot"]["status"] == "历史档案"
+    assert out["rows"]["credit.AA"]["status"] == "缓存"
+    assert good["state"] == "格式通过"
+    monkeypatch.setattr(m, "sync", lambda: data)
+    result = m.snapshot()
+    assert result["status"] == "review"
+    assert {"credit.AA", "check"} <= set(result["problems"])
+
+
+def test_home_poll_requires_workspace_and_honors_visibility(site):
+    host, new = site
+    alice, admin = new("alice"), new("admin")
+    quotes = "/api/home/quotes"
+    latest = "/api/market/latest"
+    assert host.get(quotes).status_code == host.get(latest).status_code == 401
+    assert admin.get(quotes).status_code == 403
+    assert alice.get(quotes, headers={"X-Workspace": "other"}).status_code == 401
+    assert alice.get(latest).json()["id"] == 1
+    host.app.state.maintenance.cfg = m.Schedule(
+        pairs=[m.Pair(symbol=SYMBOL, home=False)]
+    )
+    host.app.state.feed.discover({SYMBOL: {"digits": 5}, "USD_JPY": {"digits": 3}})
+    response = alice.get(quotes)
+    assert response.headers["cache-control"] == "no-store"
+    data = response.json()
+    assert set(data) == {"time", "pairs", "daily", "hidden"}
+    assert set(data["pairs"]) == set(data["daily"]) == {"USD_JPY"}
+    assert data["hidden"] == [SYMBOL]
+
+
+def test_new_minute_page_invalidates_obsolete_audit(site):
+    from sqlalchemy import select
+
+    m.remember(SYMBOL, DAY, {"status": "review"})
+    archive.save_day(SYMBOL, DAY, rows(2))
+    with m.store.engine.connect() as conn:
+        assert conn.execute(select(m.health)).first() is None
+
+
+def test_total_feed_outage_keeps_previous_snapshot_and_retries(site, monkeypatch):
+    from server import sync
+
+    old = m.store.market()
+    data = {
+        "asof": old["asof"],
+        "reports": {"fx": {"count": 3, "state": "缓存", "error": "offline"}},
+        "research": {"reports": {"sgx": {"state": "历史档案", "count": 18}}},
+    }
+    monkeypatch.setattr(m, "sync", lambda: sync.publish(data, old))
+    w = worker(m.Schedule(enabled=True, snapshots=True))
+    assert asyncio.run(w.tick(None, NOW))
+    assert w.progress["snapshot"]["retry"] == NOW + 30
+    assert m.store.market() == old
+    data["onshore"] = {
+        "reports": {"h10": {"state": "格式通过", "count": 1000, "last": DAY}}
+    }
+    assert asyncio.run(w.tick(None, NOW + 30))
+    assert w.progress["snapshot"]["last"]["status"] == "review"
+    assert m.store.market()["id"] == old["id"] + 1
+
+
+@pytest.mark.parametrize("prices", [{}, {"2025-03-02": 1.21}])
+def test_home_daily_rejects_empty_and_regressing_pages(site, monkeypatch, prices):
+    feed = SimpleNamespace(cfg=oanda.Settings("fixture", symbols=(SYMBOL,)))
+    dashboard = home.Dashboard(feed, None)
+    dashboard.source = feed.cfg
+    dashboard.cache[SYMBOL] = {DAY: 1.25}
+
+    async def fake(*args):
+        return prices
+
+    monkeypatch.setattr(home, "daily", fake)
+    monkeypatch.setattr(home, "cached_closes", lambda s: {DAY2: 1.28})
+    asyncio.run(dashboard.fill(feed.cfg, [SYMBOL]))
+    assert dashboard.cache[SYMBOL] == {DAY: 1.25, DAY2: 1.28}
+    assert dashboard.expires[SYMBOL] <= time() + 60

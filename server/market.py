@@ -233,6 +233,22 @@ def fx_history(today, rows):
     return {d: rows[d] for d in sorted(window) if d in rows}
 
 
+def recent_fx(today, rows, days=14):
+    """Backfill missing *dated* public CNH marks, never infer a daily rate."""
+    targets = [
+        today - timedelta(days=i)
+        for i in range(2, days + 1)
+        if str(today - timedelta(days=i)) not in rows
+    ]
+    if not targets:
+        return rows
+    out = rows.copy()
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for batch, _ in pool.map(lambda d: fetch("fx", today, d), targets):
+            out.update(batch)
+    return dict(sorted(out.items())[-MAX_ROWS:])
+
+
 def refresh(previous=None):
     now = datetime.now(UTC)
     previous = previous or {}
@@ -253,6 +269,8 @@ def refresh(previous=None):
                 info["error"] = "最新观测日期倒退"
             if old and key in {"fx", "inverse"} and data and "error" not in info:
                 data = dict(sorted((old | data).items())[-MAX_ROWS:])
+            if key == "fx" and data and not info.get("error"):
+                data = recent_fx(now.date(), data)
             if info.get("error"):
                 data = old
                 info["sha256"] = previous.get("reports", {}).get(key, {}).get("sha256")

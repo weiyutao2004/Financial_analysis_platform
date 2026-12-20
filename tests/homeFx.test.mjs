@@ -89,3 +89,34 @@ test("a hidden pair cannot be reconstructed via USD on the home screen", () => {
   for (const code of ["EUR/JPY", "JPY/EUR"])
     assert.deepEqual(display(code, [], "blend", u).data, []);
 });
+
+test("CNH fills gaps before and after a public mark without changing it", async () => {
+  const { offshoreReference } = await import("../client/src/homeFx.ts");
+  const fx = Object.freeze({
+    "2026-03-12": [7.1],
+    "2026-03-09": [7.04],
+    "2026-03-08": [0],
+  });
+  const ref = offshoreReference(fx);
+  const u = fixture();
+  u.daily.USD_CNH = { "2026-03-12": 7.09, "2026-03-10": 7.08 };
+  const d = display("USD/CNH", ref, "blend", u);
+  assert.deepEqual(
+    d.data.map((p) => p.value),
+    [7.04, 7.08, 7.1, 7.225],
+  );
+  assert.equal(d.basis, "2026-03-12");
+  assert.deepEqual(display("USD/CNH", ref, "history", u).data, ref);
+  assert.deepEqual(
+    ref.map((p) => p.value),
+    [7.04, 7.1],
+  );
+});
+test("a stale quote cannot overwrite a current same-day reference", () => {
+  const u = fixture();
+  u.pairs.USD_CNH.ts -= 1000;
+  const ref = [{ day: "2026-03-13", value: 7.11 }];
+  const d = display("USD/CNH", ref, "blend", u);
+  assert.equal(d.state, "stale");
+  assert.deepEqual(d.data, ref);
+});

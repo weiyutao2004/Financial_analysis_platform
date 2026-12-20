@@ -15,7 +15,6 @@ from sqlalchemy import (
     JSON,
     Column,
     Integer,
-    String,
     Table,
     func,
     insert,
@@ -24,10 +23,10 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import archive, oanda, store
+from . import archive, oanda, quality, store
 from .admin import refresh_lock
 from .analytics import Input
-from .sync import sync
+from .sync import SourcesUnavailable, sync
 
 router = APIRouter(prefix="/api/admin/maintenance")
 settings = Table(
@@ -37,13 +36,7 @@ settings = Table(
     Column("config", JSON, nullable=False),
     Column("progress", JSON, nullable=False),
 )
-health = Table(
-    "fx_health",
-    store.schema,
-    Column("symbol", String, primary_key=True),
-    Column("day", String, primary_key=True),
-    Column("report", JSON, nullable=False),
-)
+health = archive.health
 events = Table(
     "fx_events",
     store.schema,
@@ -78,6 +71,7 @@ class Schedule(Input):
 class Change(Input):
     config: Schedule
     confirmRetention: bool = False
+    runNow: bool = False
 
 
 def read_plan():
@@ -289,6 +283,7 @@ def scheduled_day(stamp, clock):
 
 def pending(cfg, state, now):
     today = datetime.fromtimestamp(now, UTC).date()
+    manual = "_once" in state
     if cfg.snapshots:
         target = str(scheduled_day(now, cfg.snapshotAt))
         if state.get("snapshot", {}).get("done") != target:
@@ -301,8 +296,12 @@ def pending(cfg, state, now):
         tick = now // (cfg.interval * 60)
         if state.get("minutes:" + s, {}).get("done") != tick:
             yield "minutes", pair, str(today), tick
-        target = scheduled_day(now, cfg.daily) - DAY
-        if pair.keep and state.get("purge:" + s, {}).get("done") != str(today):
+        target = (today if manual else scheduled_day(now, cfg.daily)) - DAY
+        if (
+            cfg.enabled
+            and pair.keep
+            and state.get("purge:" + s, {}).get("done") != str(today)
+        ):
             yield "purge", pair, str(cutoff), str(today)
         progress = state.get("daily:" + s, {})
         start = (
@@ -315,7 +314,7 @@ def pending(cfg, state, now):
         start = max(start, cutoff)
         if start <= target:
             yield "daily", pair, str(start), str(start)
-        through = scheduled_day(now, cfg.audit) - DAY
+        through = (today if manual else scheduled_day(now, cfg.audit)) - DAY
         # Avoid checking a missing day before the initial backfill reaches it.
         through = min(through, target)
         if start <= through:
@@ -329,7 +328,7 @@ def pending(cfg, state, now):
                 else through - DAY * ((through.weekday() - 5) % 7)
             )
             st = state.get(kind + ":" + s, {})
-            if st.get("done") == str(end):
+            if st.get("done", "") >= str(end):
                 continue
             first = (
                 date.fromisoformat(progress.get("first", progress["from"]))
@@ -348,8 +347,13 @@ def snapshot():
         raise RuntimeError("busy")
     try:
         market = sync()
-        stale = any(r.get("error") for r in market.get("reports", {}).values())
-        return {"status": "review" if stale else "ok", "snapshot": market["id"]}
+        check = quality.audit(market, datetime.now(UTC).date())
+        problems = check["issues"] + check["checks"]
+        return {
+            "status": "review" if problems else "ok",
+            "snapshot": market["id"],
+            "problems": problems,
+        }
     finally:
         refresh_lock.release()
 
@@ -420,15 +424,29 @@ class Worker:
         return result
 
     async def tick(self, client, stamp):
-        if not self.cfg.enabled or self.downloader.active or self.current:
+        # Freeze a manual pass at its request time, including across restarts.
+        # A paused plan stops after one attempt per unit, without retention deletes.
+        once = self.progress.get("_once")
+        if (
+            (not self.cfg.enabled and not once)
+            or self.downloader.active
+            or self.current
+        ):
             return False
         tasks = []
-        for kind, pair, day, tag in pending(self.cfg, self.progress, stamp):
+        asof = once["at"] if once else stamp
+        for kind, pair, day, tag in pending(self.cfg, self.progress, asof):
             key = kind + ":" + pair.symbol if pair else kind
             st = self.progress.get(key, {})
+            if once and st.get("error"):
+                continue
             if st.get("retry", 0) <= stamp:
                 tasks.append((st.get("at", 0), key, kind, pair, day, tag))
         if not tasks:
+            if once:
+                finished = {k: v for k, v in self.progress.items() if k != "_once"}
+                write_plan(self.cfg, finished)
+                self.progress = finished
             return False
         _, key, kind, pair, day, tag = min(tasks, key=lambda row: row[0])
         unit = {
@@ -454,13 +472,15 @@ class Worker:
         try:
             try:
                 async with self.downloader.writing:
-                    result = await self.execute(client, kind, pair, day, stamp)
+                    result = await self.execute(client, kind, pair, day, asof)
             except (*oanda.READ_ERRORS, SQLAlchemyError, RuntimeError) as exc:
                 self.validated = None
                 failures = st.get("failures", 0) + 1
                 reason = (
                     oanda.diagnostic(exc)
                     if kind != "snapshot"
+                    else str(exc)
+                    if isinstance(exc, SourcesUnavailable)
                     else "快照同步失败或正在同步"
                 )
                 st.update(
@@ -491,6 +511,8 @@ class Worker:
             raise HTTPException(409, "正在处理当页，请稍后保存")
         old = {p.symbol: p for p in self.cfg.pairs}
         selected = {p.symbol for p in cfg.pairs if p.archive}
+        if force and not (selected or cfg.snapshots):
+            raise HTTPException(422, "请先勾选历史存储或每日同步多市场快照")
         progress = {
             k: dict(v)
             for k, v in self.progress.items()
@@ -519,6 +541,7 @@ class Worker:
             progress.pop("snapshot", None)
             for st in progress.values():
                 st.update(retry=0, failures=0, error="")
+            progress["_once"] = {"at": int(time())}
         write_plan(cfg, progress)
         self.cfg, self.progress = cfg, progress
         self.wake.set()
@@ -535,7 +558,7 @@ async def change(body: Change, request: Request):
     if len(set(names)) != len(names) or not set(names) <= allowed:
         raise HTTPException(422, "请先在行情接入配置所选品种")
     await worker.idle.wait()
-    worker.configure(cfg)
+    worker.configure(cfg, body.runNow)
     return {"ok": True}
 
 
@@ -591,6 +614,7 @@ def report(request: Request):
         "config": cfg.model_dump(),
         "symbols": symbols,
         "current": worker.current,
+        "queued": "_once" in progress,
         "manual": worker.downloader.active,
         "logs": last,
         "issues": issues,

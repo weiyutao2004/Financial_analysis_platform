@@ -251,7 +251,7 @@ export function Gate({
               {tr(invite ? "返回登录" : "使用邀请码激活")}
             </button>
           )}
-          <small>HENGCHUAN RESEARCH　·　v0.12.0</small>
+          <small>HENGCHUAN RESEARCH　·　v0.12.1</small>
         </form>
       </div>
     );

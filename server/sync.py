@@ -1,9 +1,25 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
-from . import benchmarks, credit, local_funds, onshore, store
+from . import benchmarks, credit, local_funds, onshore, quality, store
 from .market import refresh
 from .research import refresh_research
+
+
+class SourcesUnavailable(RuntimeError):
+    """A complete outage must not advance paper valuations or a daily cursor."""
+
+
+def publish(data, old):
+    if old and not any(
+        r.get("count") and not r.get("error") and r.get("state") != "历史档案"
+        for group in quality.GROUPS
+        for r in (data if group == "market" else data.get(group, {}))
+        .get("reports", {})
+        .values()
+    ):
+        raise SourcesUnavailable("所有可更新来源均未取得数据，已保留原快照")
+    return store.save_market(data)
 
 
 def sync():
@@ -21,7 +37,7 @@ def sync():
         data["credit"] = curves.result()
         data["benchmarks"] = rates.result()
     data["checks"].extend(credit.benchmarks(data))
-    return store.save_market(data)
+    return publish(data, old)
 
 
 if __name__ == "__main__":

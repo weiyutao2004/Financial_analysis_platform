@@ -10,6 +10,7 @@ export type State =
 export type Price = { state: State; bid?: number; ask?: number; ts?: number };
 export type Update = {
   hidden?: string[];
+  transport?: "ws" | "http" | "offline";
   time: number;
   pairs: Record<string, Price>;
   daily: Record<string, Record<string, number>>;
@@ -119,6 +120,13 @@ function route(u: Update, key: string) {
     state: value?.state ?? (status === "live" ? "stale" : status),
   };
 }
+export function offshoreReference(series: Record<string, number[]> = {}) {
+  return Object.entries(series)
+    .filter(([, x]) => valid(x[0]))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([day, x]) => ({ day, value: x[0] }));
+}
+
 export function display(
   key: string,
   history: Point[],
@@ -130,16 +138,21 @@ export function display(
     return { data, state: data.length ? "reference" : "none" };
   const { value, prices, state } = route(u, key);
   const today = new Date(u.time * 1000).toISOString().slice(0, 10);
-  const base = data.at(-1)?.day ?? "";
-  for (const day of [...prices.keys()].sort()) {
-    if (day > base && day < today) data.push(prices.get(day)!);
+  // Preserve the snapshot for overlapping days, fill genuine holes as well
+  // as the tail. A single recent public mark must not hide 90 daily closes.
+  const existing = new Set(data.map((p) => p.day));
+  for (const [day, point] of prices) {
+    if (!existing.has(day) && day < today) data.push(point);
   }
+  if (data.length > existing.size)
+    data.sort((a, b) => a.day.localeCompare(b.day));
   if (value) {
     const day = new Date(value.ts * 1000).toISOString().slice(0, 10);
     const last = data.at(-1);
     if (
       (!last || day >= last.day) &&
       day <= today &&
+      (value.state === "live" || !last || day > last.day) &&
       (day === today || !prices.has(day))
     ) {
       if (last?.day === day) data.pop();
