@@ -548,3 +548,128 @@ main header {
   gap: 8px;
   margin-top: 12px;
 }
+
+.maintenance .lab-form label.maint-switch {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  color: #23415b;
+}
+.maintenance .maint-switch input {
+  width: 17px;
+  height: 17px;
+  min-width: 0;
+  accent-color: var(--teal);
+  cursor: pointer;
+}
+.maintenance .maint-switch input:disabled {
+  cursor: default;
+  opacity: 0.42;
+}
+.maintenance .lab-form th:not(:first-child),
+.maintenance .lab-form td:not(:first-child) {
+  text-align: center;
+}
+.maint-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(167px, 100%), 1fr));
+  gap: 14px;
+}
+.maintenance .maint-times {
+  min-width: 168px;
+  max-width: 370px;
+  white-space: normal;
+  line-height: 1.5;
+}
+.maintenance .maint-log {
+  max-height: 430px;
+}
+.maintenance .maint-log th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.maintenance .tag {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+.desk-quote .fx-change {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  margin-left: 10px;
+  display: inline-block;
+}
+.ticker {
+  font-size: 11px;
+  background: #eef2f6;
+  color: #51657d;
+  font-variant-numeric: tabular-nums;
+}
+.ticker.live {
+  color: #007567;
+  background: #e2f8f2;
+}
+.ticker.offline {
+  background: #fff0f0;
+  color: #ae4541;
+}
+.ticker.stale {
+  background: #fff5de;
+  color: #95600e;
+}
+.ticker.live:before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+  margin: 0 5px 1px 0;
+}
+.watch-grid button .ticker {
+  grid-area: auto;
+  grid-column: 1/-1;
+  text-align: left;
+  justify-self: start;
+  white-space: normal;
+  line-height: 1.6;
+  padding: 1px 5px;
+}
+.watch-grid button small {
+  grid-column: 1/-1;
+  text-align: left;
+  white-space: normal;
+}
+.watch-grid button {
+  min-width: 0;
+  white-space: normal;
+}
+@media (max-width: 500px) {
+  .ticker {
+    white-space: normal;
+  }
+  .watch-grid button .ticker {
+    font-size: 10px;
+  }
+  .desk-quote .fx-change {
+    display: block;
+    margin: 5px 0 0;
+  }
+}
+.instruments {
+  max-height: 225px;
+  overflow: auto;
+  align-content: start;
+}
+.instruments button {
+  font-size: 12px;
+  min-height: 29px;
+}
+.maintenance .lab-form td button {
+  display: inline-flex;
+}
+.maintenance .lab-form td select {
+  max-width: 110px;
+}

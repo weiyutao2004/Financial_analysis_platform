@@ -190,6 +190,7 @@ class Connection(Input):
     account: str = Field(default="", max_length=80)
     symbols: str = Field(max_length=256)
     apply: bool = False
+    lookup: bool = False
 
 
 def locked():
@@ -264,6 +265,12 @@ async def configure(body: Connection, request: Request):
                 x.strip().upper().replace("/", "_") for x in body.symbols.split(",")
             )
         )
+        if body.lookup:
+            cfg = oanda.validate(oanda.Settings(token, body.account))
+            async with httpx.AsyncClient() as client:
+                return {
+                    "symbols": sorted(await oanda.Practice(cfg, client).instruments())
+                }
         cfg = oanda.validate(oanda.Settings(token, body.account, symbols))
         fresh = await check_feed(cfg)
         if body.apply:

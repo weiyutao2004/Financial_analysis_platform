@@ -217,7 +217,7 @@ class Practice:
         check(r)
         return r.json()
 
-    async def discover(self):
+    async def instruments(self):
         accounts = [a["id"] for a in (await self.get("/accounts"))["accounts"]]
         if not accounts:
             raise FeedError("令牌下没有可用的模拟账户")
@@ -230,7 +230,15 @@ class Practice:
             raise FeedError("找不到指定的 Practice 账户")
         self.path = "/accounts/" + account
         rows = (await self.get(self.path + "/instruments"))["instruments"]
-        valid = {r["name"]: r for r in rows if r.get("type") == "CURRENCY"}
+        return {
+            r["name"]: r
+            for r in rows
+            if r.get("type") == "CURRENCY"
+            and re.fullmatch("[A-Z]{3}_[A-Z]{3}", r["name"])
+        }
+
+    async def discover(self):
+        valid = await self.instruments()
         self.pairs = {
             s: {
                 "digits": int(valid[s]["displayPrecision"]),

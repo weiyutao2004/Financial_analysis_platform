@@ -73,7 +73,14 @@ const personal = [
 const administration = [
   "管理后台",
   ShieldCheck,
-  ["公共数据维护", "行情接入", "历史行情管理", "账户管理", "邀请码管理"],
+  [
+    "公共数据维护",
+    "行情接入",
+    "历史行情管理",
+    "自动维护",
+    "账户管理",
+    "邀请码管理",
+  ],
 ] as const;
 const labels: Record<string, string> = {
   外汇套息: "远期情景",
@@ -308,7 +315,7 @@ function App({
                     ? "已连接"
                     : "等待数据",
             )}
-            　·　v0.11.0
+            　·　v0.12.0
           </span>
         </div>
       </div>

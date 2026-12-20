@@ -325,6 +325,8 @@ export type Trace = {
   bar?: boolean;
   step?: boolean;
   notes?: string[];
+  tail?: number;
+  now?: boolean;
 };
 export function Chart({
   labels,
@@ -349,28 +351,37 @@ export function Chart({
     const chart = charts.init(node);
     const resize = new ResizeObserver(() => chart.resize());
     resize.observe(node);
+    return () => {
+      resize.disconnect();
+      chart.dispose();
+    };
+  }, []);
+  useEffect(() => {
+    const chart = charts.getInstanceByDom(el.current!);
+    if (!chart) return;
     const option = {
       animation: false,
       grid: tiny
         ? { left: 2, right: 2, top: 4, bottom: 3 }
         : { left: 10, right: 18, bottom: 6, top: 13, containLabel: true },
-      tooltip: tiny
-        ? { show: false }
-        : {
-            trigger: "axis",
-            confine: true,
-            renderMode: "richText",
-            backgroundColor: "#152b40",
-            borderWidth: 0,
-            textStyle: { color: "#fff", fontSize: 12 },
-            valueFormatter: (v: number, index: number) => {
-              const note =
-                lines.length === 1 ? lines[0].notes?.[index] : undefined;
-              return v == null
-                ? "—"
-                : fmt(v, decimals) + unit + (note ? " · " + tr(note) : "");
+      tooltip:
+        tiny && lines[0]?.tail == null
+          ? { show: false }
+          : {
+              trigger: "axis",
+              confine: true,
+              renderMode: "richText",
+              backgroundColor: "#152b40",
+              borderWidth: 0,
+              textStyle: { color: "#fff", fontSize: 12 },
+              valueFormatter: (v: number, index: number) => {
+                const note =
+                  lines.length === 1 ? lines[0].notes?.[index] : undefined;
+                return v == null
+                  ? "—"
+                  : fmt(v, decimals) + unit + (note ? " · " + tr(note) : "");
+              },
             },
-          },
       xAxis: {
         type: "category",
         show: !tiny,
@@ -406,13 +417,29 @@ export function Chart({
         return {
           name: tr(line.name),
           type: line.bar ? "bar" : "line",
-          data: line.data,
+          data: line.now
+            ? line.data.map((v, j) =>
+                j === line.data.length - 1
+                  ? {
+                      value: v,
+                      symbolSize: 9,
+                      symbol: "circle",
+                      itemStyle: {
+                        color: "#048c7b",
+                        borderWidth: 1,
+                        borderColor: "#fff",
+                      },
+                    }
+                  : v,
+              )
+            : line.data,
           barMaxWidth: 30,
           step: line.step ? "end" : false,
           smooth: tiny ? 0.3 : curve ? 0.22 : false,
-          showSymbol: curve || !!line.dots,
+          showSymbol: curve || !!line.dots || line.now,
+          showAllSymbol: line.now,
           symbol: "circle",
-          symbolSize: 7,
+          symbolSize: line.now ? 0 : 7,
           itemStyle: {
             color,
             borderColor: curve ? "white" : undefined,
@@ -421,7 +448,10 @@ export function Chart({
           },
           lineStyle: {
             width: line.dots ? 0 : tiny ? 1.8 : 2.5,
-            type: line.dashed ? "dashed" : "solid",
+            type:
+              line.dashed || (line.tail != null && line.tail >= 0)
+                ? "dashed"
+                : "solid",
           },
           areaStyle:
             i === 0 && !line.bar
@@ -435,11 +465,20 @@ export function Chart({
         };
       }),
     };
-    chart.setOption(option);
-    return () => {
-      resize.disconnect();
-      chart.dispose();
-    };
+    const start = lines[0]?.tail;
+    if (lines.length === 1 && start != null && start > 0) {
+      const base = option.series[0];
+      option.series.push({
+        ...base,
+        name: "",
+        data: lines[0].data.map((v, i) => (i < start ? v : null)),
+        lineStyle: { ...base.lineStyle, type: "solid" },
+        areaStyle: undefined,
+        showSymbol: false,
+        ...{ silent: true, tooltip: { show: false } },
+      });
+    }
+    chart.setOption(option, true);
   }, [JSON.stringify([labels, lines, tiny, unit, decimals, curve])]);
   return (
     <div style={{ minWidth: 0 }}>

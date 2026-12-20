@@ -121,18 +121,20 @@ def read_day(symbol, day):
     return unpack(buf) if buf else []
 
 
-async def fetch(api, symbol, day, granularity="M1"):
+async def fetch(api, symbol, day, granularity="M1", *, since=None, until=None):
     start = midnight(day)
+    left = start if since is None else since
+    right = start + 86400 if until is None else until
+    if not start <= left < right <= start + 86400:
+        raise ValueError("invalid page")
     result = await api.get(
         "/instruments/" + symbol + "/candles",
         granularity=granularity,
         price="MBA",
         smooth="false",
         **{
-            "from": day + "T00:00:00Z",
-            "to": datetime.fromtimestamp(start + 86400, UTC).strftime(
-                "%Y-%m-%dT%H:%M:%SZ"
-            ),
+            "from": datetime.fromtimestamp(left, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "to": datetime.fromtimestamp(right, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "includeFirst": "true",
         },
     )
@@ -143,12 +145,12 @@ async def fetch(api, symbol, day, granularity="M1"):
     for c in result["candles"]:
         b = oanda.candle(c)
         # A provider may include exactly midnight of the following page.
-        if b["t"] == start + 86400:
+        if b["t"] == right:
             continue
         if (
             not b["complete"]
             or b["t"] + step > time()
-            or not start <= b["t"] < start + 86400
+            or not left <= b["t"] < right
             or b["t"] % step
             or (out and b["t"] <= out[-1]["t"])
         ):
@@ -273,6 +275,7 @@ async def page(api, mode, symbol, day):
 
 class Downloader:
     def __init__(self):
+        self.writing = asyncio.Lock()
         self.task = None
         self.pause = False
         job = load_job()
@@ -307,7 +310,8 @@ class Downloader:
                     await asyncio.to_thread(persist, job)
                     for attempt in range(3):
                         try:
-                            data = await page(api, job["mode"], symbol, day)
+                            async with self.writing:
+                                data = await page(api, job["mode"], symbol, day)
                             break
                         except (httpx.HTTPError, oanda.FeedError):
                             if attempt == 2:
@@ -375,7 +379,7 @@ async def resume(request: Request):
 @router.post("/remove")
 async def remove(plan: Removal, request: Request):
     plan.validate_range()
-    if request.app.state.archive.active:
+    if request.app.state.archive.active or request.app.state.archive.writing.locked():
         raise HTTPException(409, "下载任务正在运行")
     with store.engine.begin() as db:
         result = db.execute(

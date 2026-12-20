@@ -32,6 +32,8 @@ from . import (
     arena,
     backtest,
     fund_rates,
+    home,
+    maintenance,
     onshore,
     spot,
     store,
@@ -69,13 +71,18 @@ async def lifespan(app):
     app.state.feed = Feed()
     app.state.archive = archive.Downloader()
     accounts.purge(app.state.feed)
+    app.state.maintenance = maintenance.Worker(app.state.feed, app.state.archive)
+    app.state.dashboard = home.Dashboard(app.state.feed, app.state.maintenance)
     app.state.feed.start()
+    app.state.maintenance.start()
     sweep = asyncio.create_task(expire_sessions())
     try:
         yield
     finally:
         sweep.cancel()
         await asyncio.gather(sweep, return_exceptions=True)
+        await app.state.dashboard.stop()
+        await app.state.maintenance.stop()
         await app.state.archive.stop()
         await app.state.feed.stop()
         for token in list(accounts.sessions):
@@ -234,6 +241,7 @@ async def access(request: Request, call_next):
 app.include_router(accounts.router)
 app.include_router(training.router)
 app.include_router(archive.router)
+app.include_router(maintenance.router)
 app.include_router(arena.router)
 app.include_router(admin_router)
 
@@ -410,6 +418,7 @@ app.include_router(lab_router)
 app.include_router(live_router)
 
 
+@app.websocket("/api/home/ws")
 @app.websocket("/api/live/ws")
 async def live_socket(ws: WebSocket):
     item = accounts.identify(ws)
@@ -431,16 +440,21 @@ async def live_socket(ws: WebSocket):
         await ws.close(code=1008)
         return
     await ws.accept()
+    dashboard = ws.scope["path"] == "/api/home/ws"
+    version = None
     try:
         while True:
-            message = await asyncio.to_thread(ws.app.state.feed.status, user)
+            if dashboard:
+                message, version = await ws.app.state.dashboard.message(version)
+            else:
+                message = await asyncio.to_thread(ws.app.state.feed.status, user)
             if user in ws.app.state.feed.ledger.frozen or (
                 item and accounts.identify(ws) is not item
             ):
                 await ws.close(code=1008)
                 break
             await ws.send_json(message)
-            await asyncio.sleep(0.5)
+            await asyncio.sleep(1 if dashboard else 0.5)
     except (WebSocketDisconnect, OSError):
         pass
 

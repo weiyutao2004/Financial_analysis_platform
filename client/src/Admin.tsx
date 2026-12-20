@@ -3,6 +3,7 @@ import { api, Panel, time, type Market } from "./common";
 import { tr } from "./i18n";
 import { RefreshCw, ShieldCheck } from "lucide-react";
 
+import { Maintenance } from "./Maintenance";
 import { HistoryAdmin } from "./HistoryAdmin";
 import { Profiles, Invitations } from "./Members";
 type Config = {
@@ -14,6 +15,7 @@ type Config = {
   error: string;
 };
 function Feed() {
+  const [available, show] = useState<string[]>([]);
   const [config, set] = useState<Config>(),
     [token, secret] = useState(""),
     [busy, wait] = useState(false);
@@ -25,6 +27,29 @@ function Feed() {
   useEffect(() => {
     read().catch((e) => fail(e.message));
   }, []);
+  const selected = (config?.symbols || "")
+    .split(",")
+    .map((s) => s.trim().toUpperCase().replace("/", "_"))
+    .filter(Boolean);
+  async function lookup() {
+    if (!config) return;
+    wait(true);
+    fail("");
+    tell("");
+    try {
+      const result = await api<{ symbols: string[] }>("admin/oanda", {
+        lookup: true,
+        account: config.account,
+        token: token || undefined,
+        symbols: "",
+      });
+      show(result.symbols);
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
   async function check(apply: boolean) {
     if (!config) return;
     wait(true);
@@ -85,7 +110,10 @@ function Feed() {
                     : "输入模拟账户令牌",
                 )}
                 value={token}
-                onChange={(e) => secret(e.target.value)}
+                onChange={(e) => {
+                  show([]);
+                  secret(e.target.value);
+                }}
               />
             </label>
             <label>
@@ -93,7 +121,10 @@ function Feed() {
               <input
                 value={config.account}
                 placeholder={tr("单一账户可留空")}
-                onChange={(e) => set({ ...config, account: e.target.value })}
+                onChange={(e) => {
+                  show([]);
+                  set({ ...config, account: e.target.value });
+                }}
               />
             </label>
             <label>
@@ -104,6 +135,37 @@ function Feed() {
               />
             </label>
             <small>{tr("最多 16 个品种，使用英文逗号分隔")}</small>
+            <button onClick={lookup} type="button">
+              {tr("读取账户可用品种")}
+            </button>
+            {available.length > 0 && (
+              <div className="tools instruments">
+                {Array.from(new Set([...available, ...selected])).map((s) => {
+                  const on = selected.includes(s);
+                  return (
+                    <button
+                      type="button"
+                      key={s}
+                      className={on ? "primary" : ""}
+                      aria-pressed={on}
+                      disabled={!on && selected.length >= 16}
+                      onClick={() =>
+                        set({
+                          ...config,
+                          symbols: (on
+                            ? selected.filter((x) => x !== s)
+                            : [...selected, s]
+                          ).join(","),
+                        })
+                      }
+                    >
+                      {s.replace("_", "/")}
+                      {!available.includes(s) ? " ×" : ""}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </fieldset>
         )}
         <div className="tools">
@@ -387,6 +449,7 @@ function Revise({ m, reload }: { m: Market; reload: Props["reload"] }) {
   );
 }
 export function Admin(props: Props) {
+  if (props.page === "自动维护") return <Maintenance />;
   if (props.page === "行情接入") return <Feed />;
   if (props.page === "历史行情管理") return <HistoryAdmin />;
   if (props.page === "邀请码管理") return <Invitations />;

@@ -364,6 +364,7 @@ def change_password(body: Password, request: Request, response: Response):
 
 
 class Preferences(Input):
+    fxMode: Literal["blend", "history", "oanda"] = "blend"
     language: Literal["system", "zh", "en"] = "system"
     watch: list[str] | None = Field(None, max_length=160)
     cards: list[str] | None = Field(None, max_length=8)

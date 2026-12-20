@@ -84,3 +84,37 @@ location / {
 - `fx_m1_days` 存储按天压缩的双边价、中间价和报价次数。`fx_m1_job` 保存任务进度。「清理所选区间」会删除选中品种及日期的共享分钟数据。取消订阅只停止后续抓取，留存的行情仍可用于训练。若要移出随机池，请清理该品种的全部日期。
 - `fx_matches` 按账户保存每场的行情副本、交易记录与版本。清理共享分钟库不删除私人训练。注销账户到期清理时一并删除。管理页的压缩数据量不含索引、日志、备份和训练副本。定期监测实际磁盘占用，清理记录后数据库也可能保留空间以供重用。
 - 公开服务建议采用 PostgreSQL，在代理层为创建训练及模型请求配置合理的限流。上线前核实历史数据的存储、向用户展示、导出和传给外部模型的权限。MA20 在服务器本地运行，无需向模型服务商发送数据。
+
+## 6. v0.12.0 的 Linux 安装与守护
+
+现有安装可继续使用原启动方式。调度器随 FastAPI 启动，计划在数据库中保存，浏览器退出不影响运行。每个数据库保持一个服务进程，无需额外创建下载用的 cron 或第二个应用实例。Nginx 按第 3 节同时代理 `/api/home/ws` 和 `/api/live/ws`，关闭代理缓存。后端只绑定 127.0.0.1。
+
+仓库提供可选的 systemd 配置。以下步骤针对使用 systemd 的 Debian / Ubuntu，以及已准备好的专用非 root 账户 `hengchuan`。请先安装 Python 3.12、venv、Node.js 24、npm 和与 PostgreSQL 服务器匹配的客户端工具。将仓库置于 `/opt/hengchuan`。更新已有实例前先停服并制作可恢复备份。
+
+1. 使用应用账户构建，工作目录为项目根目录。脚本不会安装系统软件或创建公网用户。
+
+   ```sh
+   cd /opt/hengchuan
+   sh deploy/linux.sh prepare
+   ```
+
+2. 按第 1、2 节初始化数据库和管理员。创建仅 root 可读的 `/etc/hengchuan.env`，每行一个变量，不写 `export`。设置 `BOND_PUBLIC=1`、`BOND_MASTER_KEY` 和 `DATABASE_URL`。使用与初始化相同的配置。若省略数据库地址，服务和备份都使用 `/opt/hengchuan/data/bonds.db`。服务进程需要对 `data` 有写权限。已迁移用户请保留原主密钥。在管理后台设置行情时，环境文件里无需填写任何 OANDA 变量。
+3. 检查 `deploy/` 中的安装脚本与服务文件。在应用目录用管理员权限安装两个服务及备份定时器。命令会将同名 unit 更新到 `/etc/systemd/system/` 并启用开机启动。已运行的实例需显式重启以加载新版本。
+
+   ```sh
+   sudo sh deploy/linux.sh install
+   sudo systemctl status hengchuan.service
+   sudo systemctl list-timers hengchuan-backup.timer
+   sudo systemctl start hengchuan-backup.service
+   sudo journalctl -u hengchuan-backup.service -n 20
+   ```
+
+4. 检查本机 HTTPS 入口、MFA 和权限后开放公网。在「行情接入」验证新令牌并应用订阅。进入「自动维护」，选择要在首页显示及需要入库的品种，设定回补时间和是否修复。自动维护与每日多市场快照默认关闭。保存后先核对一周的数据和日志，确认无异常再增加品种或时间范围。
+5. 服务异常退出由 systemd 拉起。主动停服后请使用 `sudo systemctl start hengchuan`。重启后原会话失效，调度器自动恢复，已经主动暂停的手动任务仍需管理员继续。系统时钟应通过 NTP 同步。任务设置和日志按北京时间展示，历史日期和缺口区间按 UTC 展示。手动下载仍优先，较大的手动任务可能延迟定时归档。
+
+### 备份与恢复
+
+- 每日 UTC 01:30 由 `hengchuan-backup.timer` 调用 `deploy/backup.py`。SQLite 在线备份后执行完整性检查。PostgreSQL 使用 `pg_dump` 自定义格式，并使用 `pg_restore` 完整读取检查。脚本只在校验成功后将临时备份发布为 `/var/lib/hengchuan-backup/hengchuan-<UTC时间>`。
+- 备份同时复制存在的 `data/oanda.enc`。主密钥、环境文件、手工导入源文件及外部证书请另行安全备份。备份含账户和模拟交易数据，应限制访问、加密并保留异机副本。脚本不会自动删除旧备份，需按可用空间及组织保留要求轮转。自动维护页的磁盘数值只代表应用数据目录所在分区。
+- 定期在隔离环境恢复演练。SQLite 使用备份目录的 `bonds.db` 建立独立副本，PostgreSQL 可运行 `pg_restore --exit-on-error --no-owner -d <空的测试数据库> <备份目录>/database.dump`。核对用户、快照、历史分钟和训练记录。恢复库中的自动调度设置也会生效，演练时请隔离外网和生产凭据。切换生产数据库前先停服并保留当前库。
+- 日志核查可用 `sudo journalctl -u hengchuan -n 100`。生产反向代理日志请省略查询字符串。访问外部数据源前确认共享、展示、导出与存储许可。

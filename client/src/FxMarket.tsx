@@ -2,7 +2,9 @@ import type { Preferences, Update } from "./Account";
 import { yieldSource } from "./fundHistory";
 import { names } from "./common";
 import { tr } from "./i18n";
-import { useState } from "react";
+import { display, type Point, type Display, type FxMode } from "./homeFx";
+import { useDashboard } from "./useDashboard";
+import { useMemo, useState } from "react";
 import { ArrowLeftRight, ArrowRight, Star } from "lucide-react";
 import {
   type Market,
@@ -212,6 +214,48 @@ export function FxMarket({
   );
 }
 
+const stateLabels = {
+  live: "实时",
+  offline: "连接异常",
+  stale: "报价延迟",
+  closed: "市场休市",
+  reference: "历史参考价",
+  none: "暂无报价",
+};
+function quoteLabel(d: Display) {
+  const q = d.tick;
+  const tm = q ? new Date(q.ts * 1000).toISOString().slice(11, 19) : "";
+  return (
+    <span
+      className={"tag ticker " + d.state}
+      title={
+        q
+          ? "Bid " +
+            fmt(q.bid, 6) +
+            " · Ask " +
+            fmt(q.ask, 6) +
+            " · " +
+            new Date(q.ts * 1000).toISOString()
+          : undefined
+      }
+    >
+      {tr(stateLabels[d.state])}
+      {q?.cross ? " · " + tr("交叉") : ""}
+      {tm ? " · " + tm + " UTC" : ""}
+    </span>
+  );
+}
+function dailyMove(d: Display) {
+  if (d.change == null) return null;
+  return (
+    <span
+      className={d.change >= 0 ? "spot-up" : "spot-down"}
+      title={tr("前收盘") + " · " + d.basis + " UTC"}
+    >
+      {tr("较前收盘")} {signed(d.change, 3)}%
+    </span>
+  );
+}
 export function Workbench({
   m,
   open,
@@ -253,6 +297,23 @@ export function Workbench({
   const [draft, edit] = useState<{ cards: string[]; days: number }>();
   const cards = draft?.cards ?? prefs.cards ?? baseline;
   const period = draft?.days ?? prefs.days ?? 90;
+  const old = m.versions[0]?.id !== m.id;
+  const mode = old ? "history" : (prefs.fxMode ?? "blend");
+  const update = useDashboard(mode !== "history");
+  const seriesCache = useMemo(() => new Map<string, Point[]>(), [m]);
+  function currency(key: string, pair: Pair) {
+    if (!seriesCache.has(key)) {
+      const historical =
+        key === "USD/CNH"
+          ? Object.entries(m.series.fx ?? {})
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([day, x]) => ({ day, value: x[0] }))
+          : rates(m, pair);
+      seriesCache.set(key, historical);
+    }
+    return display(key, seriesCache.get(key)!, mode, update);
+  }
+  choices.set("USD/CNH", "USD/CNH · " + tr("离岸人民币"));
   function widget(key: string, i: number) {
     const [kind, s, t] = key.split(":");
     const [target, origin] = key.split("/") as Currency[];
@@ -270,8 +331,9 @@ export function Workbench({
           : kind === "yield" && Object.hasOwn(names, s)
             ? m.series[s]
             : undefined;
-    const data = fx
-      ? rates(m, pair)
+    const fxData = fx ? currency(key, pair) : undefined;
+    const data: Point[] = fxData
+      ? fxData.data
       : cell
         ? cell.points.map((value, j) => ({ day: history.dates[j], value }))
         : Object.entries(series ?? {})
@@ -294,7 +356,11 @@ export function Workbench({
         key={i}
         title={title}
         actions={
-          <span className="tag neutral">{last?.day ?? tr("暂无观测")}</span>
+          fxData && fxData.state !== "reference" ? (
+            quoteLabel(fxData)
+          ) : (
+            <span className="tag neutral">{last?.day ?? tr("暂无观测")}</span>
+          )
         }
       >
         {draft && (
@@ -342,7 +408,8 @@ export function Workbench({
               credit ? 2 : fx ? priceDigits(last?.value ?? 1) : 4,
             )}
           </strong>{" "}
-          {fx ? origin + " / " + target : credit ? tr("bp / 对国债") : units}
+          {fx ? origin + " / 1 " + target : credit ? tr("bp / 对国债") : units}
+          {fxData && <small className="fx-change">{dailyMove(fxData)}</small>}
         </div>
         {last && (
           <Chart
@@ -354,8 +421,17 @@ export function Workbench({
               {
                 name: title,
                 data: sample.map((v) => v.value),
-                notes:
-                  kind === "fund"
+                tail: fxData ? sample.findIndex((x) => !!x.source) : undefined,
+                now: fxData?.state === "live",
+                notes: fxData
+                  ? sample.map(
+                      (x) =>
+                        x.source ??
+                        (key === "USD/CNH"
+                          ? "USD/CNH · " + tr("历史参考价")
+                          : "H.10"),
+                    )
+                  : kind === "fund"
                     ? sample.map((v) =>
                         tr(yieldSource[m.fundYields![s][v.day][1]]),
                       )
@@ -373,7 +449,11 @@ export function Workbench({
               : signed(move, fx ? 5 : 2) +
                 (credit ? " bp" : fx ? "" : tr(" 个百分点"))}
           </span>
-          {fx ? (
+          {key === "USD/CNH" ? (
+            <button className="primary" onClick={() => go("离岸行情")}>
+              离岸行情 <ArrowRight size={14} />
+            </button>
+          ) : fx ? (
             <button className="primary" onClick={() => open(pair)}>
               {tr("试算即期套息")}
               <ArrowRight size={14} />
@@ -409,6 +489,16 @@ export function Workbench({
           <span>{tr("行情日期按各市场最新可用观测显示")}</span>
         </div>
         <div className="tools">
+          <select
+            aria-label={tr("首页汇率来源")}
+            value={mode}
+            disabled={old}
+            onChange={(e) => persist({ fxMode: e.target.value as FxMode })}
+          >
+            <option value="blend">智能融合</option>
+            <option value="history">仅历史参考价</option>
+            <option value="oanda">仅 OANDA</option>
+          </select>
           {draft ? (
             <>
               <select
@@ -449,6 +539,15 @@ export function Workbench({
         </div>
       </div>
       <div className="desk-cards">{cards.map(widget)}</div>
+      <small className="muted">
+        {old
+          ? tr("历史快照已关闭实时报价。")
+          : mode === "history"
+            ? null
+            : tr(
+                "虚线为 OANDA 补充行情，按 UTC 日收盘。实时点使用买卖中间价。参考价与收盘时点不同，套息试算仍使用原快照。",
+              )}
+      </small>
       <div className="tools">
         <small>{tr("最近研究")}</small>
         {recent.length ? (
@@ -467,11 +566,15 @@ export function Workbench({
       >
         <div className="watch-grid">
           {watch.map((p) => {
-            const history = rates(m, p);
+            const d = currency(pairName(p), p);
+            const history = d.data;
             const v = history.at(-1)?.value;
             const diff =
               history.length > 1
-                ? 100 * (v! / history.at(-2)!.value - 1)
+                ? (d.change ??
+                  (!history.at(-1)?.source
+                    ? 100 * (v! / history.at(-2)!.value - 1)
+                    : undefined))
                 : undefined;
             return (
               <button key={pairName(p)} onClick={() => quote(p)}>
@@ -484,14 +587,18 @@ export function Workbench({
                 >
                   {diff == null ? "—" : signed(diff) + "%"}
                 </span>
-                <small>{history.at(-1)?.day ?? "无数据"}</small>
+                {d.state !== "reference" && quoteLabel(d)}
+                <small>
+                  {history.at(-1)?.day ?? "无数据"}
+                  {d.change != null ? " · " + tr("较前收盘") : ""}
+                </small>
               </button>
             );
           })}
         </div>
         <p>
           {watch.length
-            ? "涨跌幅与前一报价日比较。点击货币对查看行情。"
+            ? "实时涨跌幅与 OANDA 前收盘比较，参考价与前一报价日比较。点击货币对查看历史行情。"
             : "在货币对行情中加星，跟随账号保存。"}
         </p>
       </Panel>
