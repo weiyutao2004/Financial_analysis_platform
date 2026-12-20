@@ -3,6 +3,7 @@ import { api, Panel, time, type Market } from "./common";
 import { tr } from "./i18n";
 import { RefreshCw, ShieldCheck } from "lucide-react";
 
+import { HistoryAdmin } from "./HistoryAdmin";
 import { Profiles, Invitations } from "./Members";
 type Config = {
   configured: boolean;
@@ -387,6 +388,7 @@ function Revise({ m, reload }: { m: Market; reload: Props["reload"] }) {
 }
 export function Admin(props: Props) {
   if (props.page === "行情接入") return <Feed />;
+  if (props.page === "历史行情管理") return <HistoryAdmin />;
   if (props.page === "邀请码管理") return <Invitations />;
   if (props.page === "账户管理") return <Profiles />;
   return (

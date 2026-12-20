@@ -627,7 +627,7 @@ def resume(request: Request):
 
 
 def purge(feed):
-    from . import intraday, training
+    from . import arena, intraday, training
 
     p = store.pauses
     with auth_lock, feed.lock, store.engine.begin() as db:
@@ -644,6 +644,7 @@ def purge(feed):
                 store.simulations,
                 store.research_log,
                 training.games,
+                arena.matches,
             ):
                 db.execute(table.delete().where(table.c.owner == uid))
             db.execute(store.books.delete().where(store.books.c.name == uid))

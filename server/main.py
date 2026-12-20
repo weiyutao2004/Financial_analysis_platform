@@ -26,7 +26,17 @@ from fastapi.staticfiles import StaticFiles
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
-from . import accounts, backtest, fund_rates, onshore, spot, store, training
+from . import (
+    accounts,
+    archive,
+    arena,
+    backtest,
+    fund_rates,
+    onshore,
+    spot,
+    store,
+    training,
+)
 from .admin import refresh_lock
 from .admin import router as admin_router
 from .analytics import Bond, Book, Carry, analyze, carry, model_bonds, price
@@ -57,6 +67,7 @@ async def lifespan(app):
     if accounts.PUBLIC:
         accounts.setup()
     app.state.feed = Feed()
+    app.state.archive = archive.Downloader()
     accounts.purge(app.state.feed)
     app.state.feed.start()
     sweep = asyncio.create_task(expire_sessions())
@@ -65,6 +76,7 @@ async def lifespan(app):
     finally:
         sweep.cancel()
         await asyncio.gather(sweep, return_exceptions=True)
+        await app.state.archive.stop()
         await app.state.feed.stop()
         for token in list(accounts.sessions):
             accounts.forget(token)
@@ -162,8 +174,10 @@ def authorize(request):
                 write
                 and cfg.get("readonly")
                 and (
-                    path in ("/api/book", "/api/training")
-                    or path.startswith(("/api/lab/", "/api/live/", "/api/training/"))
+                    path in ("/api/book", "/api/training", "/api/arena")
+                    or path.startswith(
+                        ("/api/lab/", "/api/live/", "/api/training/", "/api/arena/")
+                    )
                 )
             )
         ):
@@ -219,6 +233,8 @@ async def access(request: Request, call_next):
 
 app.include_router(accounts.router)
 app.include_router(training.router)
+app.include_router(archive.router)
+app.include_router(arena.router)
 app.include_router(admin_router)
 
 

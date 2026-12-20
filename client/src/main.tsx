@@ -30,13 +30,16 @@ import "./style.css";
 
 import "./desk.css";
 import { Advisor, ModelSettings, type Launch } from "./Advisor";
+import { Arena } from "./Arena";
 import { Training } from "./Training";
+import "./arena.css";
 import { LiveDesk } from "./LiveDesk";
 import { Trading } from "./Trading";
 
 import { Gate, type Session, type Update } from "./Account";
 import { Admin } from "./Admin";
 import { tr } from "./i18n";
+const replays = ["历史模拟", "分钟回放", "人机对战", "交易复盘"];
 const personal = [
   ["我的首页", LayoutDashboard, ["研究工作台"]],
   [
@@ -59,14 +62,18 @@ const personal = [
     ["即期换汇", "外汇套息", "期货回测", "债券库", "单券定价", "组合风险"],
   ],
   ["决策助手", Bot, ["研究助手", "历史决策"]],
-  ["模拟交易", Wallet, ["盘中模拟", "历史模拟", "个人模拟盘"]],
+  [
+    "模拟交易",
+    Wallet,
+    ["盘中模拟", "历史模拟", "分钟回放", "人机对战", "交易复盘", "个人模拟盘"],
+  ],
   ["数据中心", Database, ["数据源"]],
   ["我的模型", Settings2, ["模型设置"]],
 ] as const;
 const administration = [
   "管理后台",
   ShieldCheck,
-  ["公共数据维护", "行情接入", "账户管理", "邀请码管理"],
+  ["公共数据维护", "行情接入", "历史行情管理", "账户管理", "邀请码管理"],
 ] as const;
 const labels: Record<string, string> = {
   外汇套息: "远期情景",
@@ -116,11 +123,9 @@ function App({
   const [session, update] = useState(empty);
   const [active, setActive] = useState<string>(() => {
     try {
-      if (
-        user.role !== "admin" &&
-        sessionStorage.getItem(user.session + "-training-view")
-      )
-        return "历史模拟";
+      const saved = sessionStorage.getItem(user.session + "-training-view");
+      if (user.role !== "admin" && saved && replays.includes(saved))
+        return saved;
     } catch {}
     return nav[0][2][0];
   });
@@ -172,7 +177,7 @@ function App({
     }
   }
   useEffect(() => {
-    if (active !== "历史模拟") load();
+    if (!replays.includes(active)) load();
     else setBusy(false);
     if (user.role !== "admin")
       api<Book>("book")
@@ -187,11 +192,11 @@ function App({
   }, [status]);
   const go = (page: string) => {
     try {
-      if (page === "历史模拟")
-        sessionStorage.setItem(user.session + "-training-view", "1");
+      if (replays.includes(page))
+        sessionStorage.setItem(user.session + "-training-view", page);
       else sessionStorage.removeItem(user.session + "-training-view");
     } catch {}
-    if (active === "历史模拟" && !market && page !== "历史模拟" && !busy)
+    if (replays.includes(active) && !market && !replays.includes(page) && !busy)
       void load();
     setActive(page);
     visit((h) => [page, ...h.filter((x) => x !== page)]);
@@ -263,7 +268,7 @@ function App({
     );
   const adminPage = nav[group][0] === "管理后台";
   const live = active === "盘中模拟";
-  const training = active === "历史模拟";
+  const training = replays.includes(active);
   const old = market && market.id !== market.versions[0].id;
   const props = { book, save, edit, notify };
   return (
@@ -303,7 +308,7 @@ function App({
                     ? "已连接"
                     : "等待数据",
             )}
-            　·　v0.10.0
+            　·　v0.11.0
           </span>
         </div>
       </div>
@@ -368,7 +373,18 @@ function App({
               busy={busy}
             />
           )}
-          {training && <Training snapshot={market?.id} />}
+          {active === "历史模拟" && (
+            <>
+              <div className="toolbar">
+                <b>日度参考汇率</b>
+                <button onClick={() => go("分钟回放")}>OANDA 分钟回放 →</button>
+              </div>
+              <Training snapshot={market?.id} />
+            </>
+          )}
+          {training && active !== "历史模拟" && (
+            <Arena key={active} page={active} />
+          )}
           {live && (
             <div className="stack">
               <LiveDesk />
@@ -398,6 +414,7 @@ function App({
               {pages.map((page) => {
                 if (
                   page === "盘中模拟" ||
+                  replays.includes(page) ||
                   (page !== active && !history.includes(page))
                 )
                   return null;
