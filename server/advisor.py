@@ -170,6 +170,7 @@ def decide(conn, features):
 
 
 class Question(paper.Pair):
+    language: Literal["zh", "en"] = "zh"
     scenario: spot.Settings | None = None
     snapshot: int = Field(gt=0)
     prompt: str = Field(min_length=1, max_length=1800)
@@ -317,10 +318,11 @@ class Comparison(Input):
 
 def answer(conn, m, q, context):
     facts = research_data(m, q)
+    language = "英文" if q.language == "en" else "中文"
     messages = [
         {
             "role": "system",
-            "content": "你是衡川金融研究助手。只用提供的计算和证据，用中文回答。列明观察日期、依据、风险、待验证假设。区分政策利率与可得收益，指出过期或缺失。窗口重叠，历史表现不代表未来。无法获得的数字说不清楚，不编造实时消息或执行交易。工具最多调用一次。",
+            "content": f"你是衡川金融研究助手。只用提供的计算和证据，用{language}回答。列明观察日期、依据、风险、待验证假设。区分政策利率与可得收益，指出过期或缺失。窗口重叠，历史表现不代表未来。无法获得的数字说不清楚，不编造实时消息或执行交易。工具最多调用一次。",
         },
         *context,
         {

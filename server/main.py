@@ -4,7 +4,6 @@ import io
 import json
 import os
 import secrets
-import threading
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
@@ -19,98 +18,168 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
-from . import backtest, fund_rates, onshore, spot, store
+from . import accounts, backtest, fund_rates, onshore, spot, store
+from .admin import refresh_lock
+from .admin import router as admin_router
 from .analytics import Bond, Book, Carry, analyze, carry, model_bonds, price
 from .lab import router as lab_router
 from .live import Feed
 from .live import router as live_router
 from .sync import sync
 
-refresh_lock = threading.Lock()
-# Optional HTTP Basic for a trusted HTTPS reverse proxy. Named books are isolated.
-users = json.loads(os.getenv("BOND_USERS", "{}"))
+# BOND_USERS is an explicit compatibility option for local API clients only.
+users = json.loads(os.getenv("BOND_USERS", "{}")) if not accounts.PUBLIC else {}
+
+
+async def expire_sessions():
+    while True:
+        await asyncio.sleep(30)
+        accounts.cleanup()
 
 
 @asynccontextmanager
 async def lifespan(app):
     store.schema.create_all(store.engine)
+    if accounts.PUBLIC:
+        accounts.setup()
     app.state.feed = Feed()
     app.state.feed.start()
+    sweep = asyncio.create_task(expire_sessions())
     try:
         yield
     finally:
+        sweep.cancel()
+        await asyncio.gather(sweep, return_exceptions=True)
         await app.state.feed.stop()
+        for token in list(accounts.sessions):
+            accounts.forget(token)
         store.engine.dispose()
 
 
-app = FastAPI(title="衡川研究", lifespan=lifespan)
+app = FastAPI(
+    title="衡川研究", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
+)
 app.add_middleware(GZipMiddleware, minimum_size=1500)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid(request, exc):
+    # Do not reflect request bodies (passwords, uploaded files or API keys).
+    return JSONResponse({"detail": "参数格式有误，请检查输入"}, 422)
 
 
 def identity(request):
     import base64
 
-    user = "local"
-    if users:
-        try:
-            scheme, encoded = request.headers.get("authorization", "").split()
-            user, pwd = base64.b64decode(encoded, validate=True).decode().split(":", 1)
-            if (
-                scheme.lower() != "basic"
-                or not pwd
-                or not secrets.compare_digest(
-                    users[user]["password"].encode(), pwd.encode()
-                )
-            ):
-                raise ValueError()
-        except (ValueError, KeyError, UnicodeError):
-            return None
-    elif request.client and request.client.host not in (
-        "127.0.0.1",
-        "::1",
-        "testclient",
-    ):
+    if accounts.PUBLIC or not users:
         return None
-    return user
+    try:
+        scheme, encoded = request.headers.get("authorization", "").split()
+        user, pwd = base64.b64decode(encoded, validate=True).decode().split(":", 1)
+        if (
+            scheme.lower() == "basic"
+            and pwd
+            and secrets.compare_digest(users[user]["password"].encode(), pwd.encode())
+        ):
+            return user
+    except (ValueError, KeyError, UnicodeError):
+        pass
+    return None
+
+
+def same_site(request):
+    try:
+        origin = urlsplit(request.headers.get("origin", ""))
+        return (
+            origin.scheme in (("https",) if accounts.PUBLIC else ("http", "https"))
+            and origin.netloc.lower() == request.headers.get("host", "").lower()
+        )
+    except ValueError:
+        return False
+
+
+def authorize(request):
+    path = request.scope["path"].rstrip("/")
+    if not path.startswith("/api/"):
+        return
+    write = request.method not in ("GET", "HEAD")
+    if write and (
+        request.headers.get("X-Bond-Desk") != "1"
+        or ("origin" in request.headers and not same_site(request))
+    ):
+        return 403, "请求来源无效"
+    if path in ("/api/session", "/api/login"):
+        return
+    item = accounts.identify(request)
+    admin = path.startswith("/api/admin/") or path == "/api/refresh"
+    if item:
+        if request.headers.get("X-Workspace") != item["id"]:
+            return 401, "登录状态已变更，请刷新页面"
+        if admin and item["role"] == "user":
+            return 403, "仅管理员可操作"
+        if (
+            item["role"] == "admin"
+            and not admin
+            and path
+            not in (
+                "/api/market",
+                "/api/session/check",
+                "/api/logout",
+                "/api/preferences",
+                "/api/password",
+            )
+        ):
+            return 403, "请使用个人工作区"
+        request.state.user = item["uid"]
+        request.state.model_scope = item["scope"]
+        request.state.server_ai = not accounts.PUBLIC and item["role"] == "both"
+    else:
+        user = identity(request)
+        if user is None:
+            return 401, "请登录"
+        cfg = users[user]
+        if (
+            admin
+            or path in ("/api/preferences", "/api/password", "/api/logout")
+            or (
+                write
+                and cfg.get("readonly")
+                and (
+                    path == "/api/book" or path.startswith(("/api/lab/", "/api/live/"))
+                )
+            )
+        ):
+            return 403, "此账号没有操作权限"
+        request.state.user = user
+        request.state.model_scope = user
+        request.state.server_ai = bool(cfg.get("server_ai"))
 
 
 @app.middleware("http")
 async def access(request: Request, call_next):
-    user = identity(request)
-    if user is None:
-        if users:
-            return JSONResponse(
-                {"detail": "请登录"},
-                401,
-                headers={"WWW-Authenticate": 'Basic realm="BondDesk"'},
-            )
-        return JSONResponse({"detail": "远程访问需配置 BOND_USERS"}, 403)
-    if (
-        users
-        and users[user].get("readonly")
-        and request.method in ("POST", "PUT")
-        and (
-            request.url.path in ("/api/book", "/api/refresh")
-            or request.url.path.startswith(("/api/lab/", "/api/live/"))
-        )
-    ):
-        return JSONResponse({"detail": "此账号仅可查看"}, 403)
-    if request.method in ("POST", "PUT") and request.headers.get("X-Bond-Desk") != "1":
-        return JSONResponse({"detail": "缺少请求标识"}, 403)
-    request.state.user = user
-    request.state.server_ai = not users or bool(users[user].get("server_ai"))
-    response = await call_next(request)
+    error = authorize(request)
+    response = (
+        JSONResponse({"detail": error[1]}, error[0])
+        if error
+        else await call_next(request)
+    )
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
     if request.url.path.startswith("/api"):
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+app.include_router(accounts.router)
+app.include_router(admin_router)
 
 
 def quotation(fn, *args):
@@ -287,23 +356,29 @@ app.include_router(live_router)
 
 @app.websocket("/api/live/ws")
 async def live_socket(ws: WebSocket):
-    user = identity(ws)
-    try:
-        origin = urlsplit(ws.headers.get("origin", ""))
-    except ValueError:
-        await ws.close(code=1008)
-        return
+    item = accounts.identify(ws)
+    user = item["uid"] if item else identity(ws)
     if (
-        user is None
-        or origin.scheme not in ("http", "https")
-        or origin.netloc.lower() != ws.headers.get("host", "").lower()
+        not user
+        or not same_site(ws)
+        or (
+            item
+            and (
+                item["role"] == "admin"
+                or ws.query_params.get("workspace") != item["id"]
+            )
+        )
     ):
         await ws.close(code=1008)
         return
     await ws.accept()
     try:
         while True:
-            await ws.send_json(await asyncio.to_thread(ws.app.state.feed.status, user))
+            message = await asyncio.to_thread(ws.app.state.feed.status, user)
+            if item and accounts.identify(ws) is not item:
+                await ws.close(code=1008)
+                break
+            await ws.send_json(message)
             await asyncio.sleep(0.5)
     except (WebSocketDisconnect, OSError):
         pass

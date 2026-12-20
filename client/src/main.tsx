@@ -1,4 +1,4 @@
-import { Activity, useEffect, useState } from "react";
+import { type ReactNode, Activity, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowLeftRight,
@@ -7,6 +7,9 @@ import {
   Database,
   LayoutDashboard,
   Bot,
+  Wallet,
+  Settings2,
+  ShieldCheck,
   RefreshCw,
   X,
   CalendarDays,
@@ -30,24 +33,39 @@ import { Advisor, ModelSettings, type Launch } from "./Advisor";
 import { LiveDesk } from "./LiveDesk";
 import { Trading } from "./Trading";
 
-const nav = [
-  ["工作台", LayoutDashboard, ["研究工作台", "市场概览"]],
+import { Gate, type Session, type Update } from "./Account";
+import { Admin } from "./Admin";
+import { tr } from "./i18n";
+const personal = [
+  ["我的首页", LayoutDashboard, ["研究工作台"]],
   [
-    "外汇研究",
-    ArrowLeftRight,
-    ["货币对行情", "即期换汇", "外汇套息", "离岸行情", "期货回测"],
-  ],
-  [
-    "固收研究",
+    "市场行情",
     ChartNoAxesCombined,
-    ["收益率曲线", "信用债", "行情 K 线", "债券库", "单券定价", "组合风险"],
+    [
+      "货币对行情",
+      "离岸行情",
+      "市场概览",
+      "收益率曲线",
+      "信用债",
+      "行情 K 线",
+      "货币基金",
+      "基准利率",
+    ],
   ],
   [
-    "智能研究",
-    Bot,
-    ["研究助手", "个人模拟盘", "盘中模拟", "历史决策", "模型设置"],
+    "分析工具",
+    ArrowLeftRight,
+    ["即期换汇", "外汇套息", "期货回测", "债券库", "单券定价", "组合风险"],
   ],
-  ["数据中心", Database, ["数据源", "货币基金", "基准利率"]],
+  ["决策助手", Bot, ["研究助手", "历史决策"]],
+  ["模拟交易", Wallet, ["盘中模拟", "个人模拟盘"]],
+  ["数据中心", Database, ["数据源"]],
+  ["我的模型", Settings2, ["模型设置"]],
+] as const;
+const administration = [
+  "管理后台",
+  ShieldCheck,
+  ["公共数据维护", "行情接入", "账户信息"],
 ] as const;
 const labels: Record<string, string> = {
   外汇套息: "远期情景",
@@ -57,22 +75,16 @@ const labels: Record<string, string> = {
   研究工作台: "概览",
   市场概览: "利率市场",
 };
-const pages = nav.flatMap((n) => [...n[2]]);
-const watchKey = "hengchuan.watch";
-function saved() {
-  try {
-    const data = JSON.parse(localStorage.getItem(watchKey) ?? "null");
-    if (Array.isArray(data))
-      return data.filter(
-        (p) =>
-          p &&
-          codes.includes(p.origin) &&
-          codes.includes(p.target) &&
-          p.origin !== p.target,
-      ) as Pair[];
-  } catch {
-    /* Storage is optional. */
-  }
+function initialWatch(watch?: string[] | null) {
+  if (watch)
+    return watch.flatMap((x) => {
+      const [target, origin] = x.split("/") as [Pair["target"], Pair["origin"]];
+      return codes.includes(target) &&
+        codes.includes(origin) &&
+        target !== origin
+        ? [{ origin, target }]
+        : [];
+    });
   return [
     dollarEuro,
     yuanDollar,
@@ -80,13 +92,32 @@ function saved() {
     { origin: "USD", target: "GBP" },
   ] as Pair[];
 }
-function App() {
+function App({
+  user,
+  persist,
+  tools,
+}: {
+  user: Session;
+  persist: Update;
+  tools: ReactNode;
+}) {
+  const manager = user.role !== "user";
+  const nav =
+    user.role === "admin"
+      ? [administration, personal[5]]
+      : manager
+        ? [...personal, administration]
+        : [...personal];
+  const pages = nav.flatMap((n) => [...n[2]]);
+
   const [fund, choose] = useState("");
   const [charts, setCharts] = useState({ bonds: "", futures: "" });
   const [session, update] = useState(empty);
-  const [active, setActive] = useState("研究工作台");
+  const [active, setActive] = useState<string>(nav[0][2][0]);
   const [history, visit] = useState<string[]>([]);
-  const [watch, setWatch] = useState<Pair[]>(saved);
+  const [watch, setWatch] = useState<Pair[]>(() =>
+    initialWatch(user.prefs.watch),
+  );
   const [pair, change] = useState<Pair>(dollarEuro);
   const [study, openStudy] = useState<
     Launch & { id: number; snapshot: number }
@@ -102,11 +133,7 @@ function App() {
       ? watch.filter((v) => pairName(v) !== pairName(p))
       : [...watch, p];
     setWatch(next);
-    try {
-      localStorage.setItem(watchKey, JSON.stringify(next));
-    } catch {
-      notify("浏览器不支持持久存储，自选只在本次有效");
-    }
+    persist({ watch: next.map(pairName) });
   };
   const [market, setMarket] = useState<Market>();
   const [book, setBook] = useState<Book>({ version: 0, bonds: [] });
@@ -136,9 +163,10 @@ function App() {
   }
   useEffect(() => {
     load();
-    api<Book>("book")
-      .then(setBook)
-      .catch((e) => notify(e.message));
+    if (user.role !== "admin")
+      api<Book>("book")
+        .then(setBook)
+        .catch((e) => notify(e.message));
   }, []);
   useEffect(() => {
     if (status) {
@@ -215,16 +243,17 @@ function App() {
           (r) => r.state === "缓存" || r.state === "已过期",
         ),
     );
+  const adminPage = nav[group][0] === "管理后台";
   const live = active === "盘中模拟";
   const old = market && market.id !== market.versions[0].id;
   const props = { book, save, edit, notify };
   return (
-    <>
+    <div className="workspace">
       <div className="mast">
         <div className="mast-inner">
           <div className="brand">
             <img src="/logo.svg" alt="" />
-            衡川研究
+            {tr("衡川研究")}
           </div>
           <nav aria-label="市场导航">
             {nav.map(([title, Icon, items], i) => (
@@ -241,16 +270,20 @@ function App() {
                 }
               >
                 <Icon size={17} />
-                {title}
+                {tr(title)}
               </button>
             ))}
           </nav>
           <span className="connection">
-            {live ? "盘中服务" : market ? "已连接" : "等待数据"}　·　v0.8.0
+            {tr(live ? "盘中服务" : market ? "已连接" : "等待数据")}　·　v0.9.0
           </span>
         </div>
       </div>
       <main>
+        <div className="top-line">
+          <b>{tr(nav[group][0])}</b>
+          {tools}
+        </div>
         <header>
           <div className="subnav" role="group" aria-label="研究页面">
             {nav[group][2].map((title) => (
@@ -259,11 +292,11 @@ function App() {
                 aria-pressed={title === active}
                 onClick={() => go(title)}
               >
-                {labels[title] ?? title}
+                {tr(labels[title] ?? title)}
               </button>
             ))}
           </div>
-          {live ? (
+          {adminPage ? null : live ? (
             <span className="muted">OANDA Practice · 独立行情</span>
           ) : (
             <div className="tools">
@@ -288,21 +321,32 @@ function App() {
               <button
                 disabled={busy}
                 className="primary"
-                onClick={() => load(undefined, true)}
+                onClick={() => load(undefined, manager)}
               >
                 <RefreshCw className={busy ? "spin" : ""} size={15} />
-                {busy ? "同步中" : "刷新数据"}
+                {tr(busy ? "同步中" : manager ? "刷新数据" : "读取最新快照")}
               </button>
             </div>
           )}
         </header>
         <div className="content">
+          {adminPage && (
+            <Admin
+              key={active}
+              page={active}
+              market={market}
+              reload={() => load()}
+              sync={() => load(undefined, true)}
+              busy={busy}
+            />
+          )}
           {live && (
             <div className="stack">
               <LiveDesk />
             </div>
           )}
           {!live &&
+            !adminPage &&
             market &&
             (problem || old || market.checks.some((c) => !c.ok) || stale) && (
               <button className="warning" onClick={() => go("数据源")}>
@@ -312,6 +356,13 @@ function App() {
                 查看数据源与更新状态
               </button>
             )}
+          {market && !adminPage && !live && market.revision && (
+            <div className="strategy-info">
+              {tr("修订快照")} #{market.id} ·{" "}
+              {market.revision.dataset || "#" + market.revision.restore} ·{" "}
+              {market.revision.reason}
+            </div>
+          )}
           {market ? (
             <div key={market.id}>
               {pages.map((page) => {
@@ -329,6 +380,8 @@ function App() {
                       {page === "研究工作台" && (
                         <Workbench
                           m={market}
+                          prefs={user.prefs}
+                          persist={persist}
                           watch={watch}
                           open={open}
                           quote={quote}
@@ -474,16 +527,16 @@ function App() {
                 );
               })}
             </div>
-          ) : live ? null : (
+          ) : live || adminPage ? null : (
             <div className="empty">
               <Database size={32} />
               <h2>{busy ? "正在读取行情…" : "尚无行情快照"}</h2>
               <button
                 className="primary"
                 disabled={busy}
-                onClick={() => load(undefined, true)}
+                onClick={() => load(undefined, manager)}
               >
-                同步公开数据
+                {tr(manager ? "同步公开数据" : "读取最新快照")}
               </button>
             </div>
           )}
@@ -497,7 +550,13 @@ function App() {
           </button>
         </div>
       )}
-    </>
+    </div>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  <Gate>
+    {(user, persist, tools) => (
+      <App key={user.session} user={user} persist={persist} tools={tools} />
+    )}
+  </Gate>,
+);

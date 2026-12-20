@@ -52,7 +52,7 @@ def log_rows(owner):
 
 @router.get("/model")
 def model_status(request: Request):
-    state = advisor.status(user(request))
+    state = advisor.status(request.state.model_scope)
     if not request.state.server_ai:
         state["serverModel"] = None
     return state
@@ -63,7 +63,7 @@ def configure(cfg: advisor.Configuration, request: Request):
     if cfg.provider == "server" and not request.state.server_ai:
         raise HTTPException(403, "服务器未为该用户开放共享模型")
     try:
-        advisor.configure(user(request), cfg)
+        advisor.configure(request.state.model_scope, cfg)
         return model_status(request)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
@@ -72,7 +72,7 @@ def configure(cfg: advisor.Configuration, request: Request):
 @router.post("/test")
 def test_connection(request: Request):
     try:
-        conn = advisor.connection(user(request))
+        conn = advisor.connection(request.state.model_scope)
         advisor.complete(conn, [{"role": "user", "content": "Only reply OK"}])
         return {"ok": True, "model": conn.label}
     except ValueError as e:
@@ -97,7 +97,7 @@ def ask(q: advisor.Question, request: Request):
     owner = user(request)
     market = require_snapshot(q.snapshot)
     try:
-        conn = advisor.connection(owner)
+        conn = advisor.connection(request.state.model_scope)
         context = []
         last = q.follow
         if last is not None:
@@ -166,7 +166,11 @@ def create(cfg: paper.Setup, request: Request):
     owner = user(request)
     m = require_snapshot(cfg.snapshot)
     try:
-        model = advisor.connection(owner).label if cfg.kind == "model" else None
+        model = (
+            advisor.connection(request.state.model_scope).label
+            if cfg.kind == "model"
+            else None
+        )
         payload = paper.initialize(cfg, m, model)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
@@ -209,7 +213,7 @@ def trade(ident: int, cmd: paper.Order, request: Request):
             else:
 
                 def predict(features):
-                    conn = advisor.connection(owner)
+                    conn = advisor.connection(request.state.model_scope)
                     if a["model"] != conn.label:
                         raise ValueError("回放模型已改变，请切回原模型或新建回放")
                     return advisor.decide(conn, features)

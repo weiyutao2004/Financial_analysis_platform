@@ -1,3 +1,4 @@
+import { tr } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import * as echarts from "echarts/core";
 import { ScatterChart } from "echarts/charts";
@@ -333,7 +334,9 @@ export function SpotChart({
                       ]
                     : ["计划到期   " + r.target]),
                 ]
-          ).join("\n");
+          )
+            .map(tr)
+            .join("\n");
           return tooltip;
         },
       },

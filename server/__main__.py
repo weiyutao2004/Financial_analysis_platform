@@ -32,9 +32,11 @@ def main():
             os.environ["DATABASE_URL"] = server.get_uri().replace(
                 "postgresql://", "postgresql+psycopg://"
             )
-        from . import store, sync
+        from . import accounts, store, sync
 
         store.schema.create_all(store.engine)
+        if not accounts.PUBLIC:
+            accounts.setup()
         if not {"credit", "benchmarks"}.issubset(store.market() or {}):
             print("初次启动或数据升级，正在采集公开数据…", flush=True)
             sync.sync()

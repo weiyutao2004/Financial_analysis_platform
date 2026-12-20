@@ -1,3 +1,4 @@
+import { tr } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowDownRight,
@@ -9,6 +10,7 @@ import {
 } from "lucide-react";
 import {
   api,
+  workspace,
   Chart,
   download,
   Export,
@@ -904,7 +906,17 @@ function Dashboard({
                 ) : (
                   <button
                     disabled={active}
-                    onClick={() => execute("next", undefined, true)}
+                    onClick={() => {
+                      if (
+                        !model ||
+                        window.confirm(
+                          tr("连续执行将调用模型，可能产生费用。最多请求次数") +
+                            " · " +
+                            remaining,
+                        )
+                      )
+                        execute("next", undefined, true);
+                    }}
                   >
                     <Play size={14} />
                     连续执行 {remaining} 轮
@@ -1038,7 +1050,7 @@ export function Trading({
   const [ready, loaded] = useState(false);
   const running = useRef(false),
     epoch = useRef(0);
-  const scope = paper ? "desk-paper" : "desk-replay";
+  const scope = workspace + (paper ? "desk-paper" : "desk-replay");
   const available = rows.filter((r) => paper === (r.config.kind === "paper"));
   function show(item: Account) {
     pick(item);

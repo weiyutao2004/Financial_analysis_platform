@@ -1,3 +1,4 @@
+import { tr } from "./i18n";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as charts from "echarts/core";
 import { LineChart, BarChart } from "echarts/charts";
@@ -66,6 +67,12 @@ export type BenchmarkReport = Omit<Feed, "age"> & {
   kind: "policy" | "sora";
 };
 export type Market = {
+  revision?: {
+    base: number;
+    dataset?: string;
+    reason: string;
+    restore?: number;
+  };
   benchmarks?: {
     reports: Record<string, BenchmarkReport>;
     series: Record<string, Record<string, number>>;
@@ -123,27 +130,35 @@ export const time = (s: string) =>
   new Date(s)
     .toLocaleString("sv-SE", { timeZone: "Asia/Shanghai" })
     .slice(0, 16);
+export let workspace = "";
+export function setWorkspace(id: string) {
+  workspace = id;
+}
 export async function api<T>(
   path: string,
   data?: unknown,
   method = "POST",
 ): Promise<T> {
   const file = data instanceof File;
-  const r = await fetch(
-    "/api/" + path,
-    data === undefined
-      ? {}
-      : {
-          method,
-          headers: {
-            "X-Bond-Desk": "1",
+  const session = workspace;
+  if (path === "session/check" && !session) return undefined as T;
+  const r = await fetch("/api/" + path, {
+    method: data === undefined ? "GET" : method,
+    headers: {
+      "X-Bond-Desk": "1",
+      "X-Workspace": session,
+      ...(data !== undefined
+        ? {
             "Content-Type": file
               ? "application/octet-stream"
               : "application/json",
-          },
-          body: file ? data : JSON.stringify(data),
-        },
-  );
+          }
+        : {}),
+    },
+    body: data === undefined ? undefined : file ? data : JSON.stringify(data),
+  });
+  if (r.status === 401 && session && session === workspace)
+    window.dispatchEvent(new Event("session-end"));
   const body = await r.json();
   if (!r.ok)
     throw Error(
@@ -189,7 +204,15 @@ export function download(
   rows: (string | number | undefined)[][],
 ) {
   const quote = (val: unknown) =>
-    '"' + String(val ?? "").replaceAll('"', '""') + '"';
+    '"' +
+    String(
+      typeof val === "string" &&
+        /^[\s]*[=+@-]/.test(val) &&
+        !Number.isFinite(Number(val))
+        ? "'" + val
+        : (val ?? ""),
+    ).replaceAll('"', '""') +
+    '"';
   const blob = new Blob(
     ["\ufeff" + rows.map((row) => row.map(quote).join(",")).join("\r\n")],
     { type: "text/csv;charset=utf-8" },
@@ -344,7 +367,7 @@ export function Chart({
                 lines.length === 1 ? lines[0].notes?.[index] : undefined;
               return v == null
                 ? "—"
-                : fmt(v, decimals) + unit + (note ? " · " + note : "");
+                : fmt(v, decimals) + unit + (note ? " · " + tr(note) : "");
             },
           },
       xAxis: {
@@ -380,7 +403,7 @@ export function Chart({
       series: lines.map((line, i) => {
         const color = line.color || colors[i];
         return {
-          name: line.name,
+          name: tr(line.name),
           type: line.bar ? "bar" : "line",
           data: line.data,
           barMaxWidth: 30,

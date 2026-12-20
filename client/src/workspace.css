@@ -1,0 +1,249 @@
+.login-bg {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  background: linear-gradient(130deg, #0d2439, #103e4c);
+  padding: 20px;
+}
+.auth.panel {
+  width: min(420px, 100%);
+  padding: 30px;
+  display: grid;
+  gap: 17px;
+  box-shadow: 0 15px 60px #05162a3d;
+}
+.auth strong,
+.language,
+.top-line,
+.account-line,
+.auth .inline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.auth strong img {
+  width: 30px;
+}
+.auth strong {
+  font-size: 17px;
+}
+.auth label:not(.language, .inline),
+.admin-fields label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  color: #38536b;
+}
+.auth .inline {
+  font-size: 13px;
+}
+.auth .inline input {
+  margin: 0;
+  min-height: auto;
+}
+.auth input,
+.admin-fields input,
+.admin-fields select {
+  min-width: 0;
+  padding: 9px 11px;
+  width: 100%;
+}
+.auth .inline input {
+  width: auto;
+}
+.auth small {
+  color: #667f90;
+  letter-spacing: 1.3px;
+  font-size: 11px;
+  text-align: center;
+}
+.language {
+  font-size: 13px;
+  color: var(--dim);
+  gap: 2px;
+}
+.language select,
+.account-line button {
+  border: none;
+  color: #35506b;
+  padding: 6px;
+}
+.top-line {
+  background: white;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 10px 27px;
+  border-bottom: 1px solid #ebeff4;
+}
+.account-line {
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+.modal-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: #12243599;
+  overflow: auto;
+}
+.admin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: start;
+}
+.admin-fields {
+  border: 0;
+  padding: 0;
+  margin: 0 0 20px;
+  display: grid;
+  gap: 15px;
+  min-width: 0;
+}
+.admin-fields textarea {
+  resize: vertical;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  padding: 12px;
+}
+.delta-row {
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  border-top: 1px solid var(--edge);
+}
+.catalog {
+  max-height: 62vh;
+  margin-top: 14px;
+}
+.catalog thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.source-filters input {
+  min-width: 205px;
+  flex: 1;
+}
+.workspace main {
+  width: 100%;
+  min-width: 0;
+  margin: 0 auto;
+}
+.workspace .desk-cards .tools select {
+  max-width: 100%;
+  min-width: 0;
+}
+.workspace .desk-cards .panel {
+  min-width: 0;
+}
+.workspace .mast nav {
+  overflow: auto;
+}
+.workspace .mast nav button {
+  padding: 0 12px;
+  flex-shrink: 0;
+}
+.workspace .mast .brand {
+  white-space: nowrap;
+}
+.workspace .mast .connection {
+  white-space: nowrap;
+}
+@media (min-width: 1310px) {
+  .workspace {
+    display: grid;
+    grid-template-columns: 186px minmax(0, 1fr);
+    min-height: 100vh;
+  }
+  .workspace .mast-inner {
+    display: flex;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+    padding: 14px;
+  }
+  .workspace .mast nav {
+    display: grid;
+    gap: 5px;
+  }
+  .workspace .mast nav button {
+    height: 46px;
+    border-radius: 8px;
+    justify-content: flex-start;
+    gap: 12px;
+    font-size: 14px;
+  }
+  .workspace .mast nav button[aria-pressed="true"] {
+    background: #15474e;
+    color: #6aead3;
+  }
+  .workspace .mast nav button[aria-pressed="true"]:after {
+    inset: 10px auto 10px 0;
+    width: 3px;
+    height: auto;
+    border-radius: 2px;
+  }
+  .workspace .mast .brand {
+    font-size: 17px;
+    letter-spacing: 0;
+  }
+  .workspace .mast .connection {
+    margin: auto 8px 8px;
+  }
+  .workspace .trading-layout {
+    grid-template-columns: 298px minmax(0, 1fr);
+  }
+  .workspace .content {
+    padding: 20px;
+  }
+}
+@media (max-width: 1309px) {
+  .workspace .mast-inner {
+    gap: 15px;
+  }
+}
+@media (max-width: 970px) {
+  .admin-grid {
+    grid-template-columns: 1fr;
+  }
+  .top-line {
+    padding: 8px 15px;
+  }
+}
+@media (max-width: 760px) {
+  .top-line {
+    gap: 4px;
+  }
+  .account-line {
+    gap: 4px;
+  }
+  .top-line > b {
+    display: none;
+  }
+  .workspace .subnav {
+    max-width: 100%;
+  }
+  .workspace .top-line .account-line {
+    margin: auto;
+  }
+  .auth.panel {
+    padding: 20px;
+  }
+  .auth .toolbar {
+    flex-wrap: wrap;
+  }
+}
+:lang(en) .workspace .tabs {
+  flex-wrap: wrap;
+}
+:lang(en) .workspace .trading-layout .tabs button {
+  white-space: normal;
+}
+:lang(en) .workspace .fields label {
+  overflow-wrap: anywhere;
+}

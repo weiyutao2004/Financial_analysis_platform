@@ -1,3 +1,4 @@
+import { tr } from "./i18n";
 import { useEffect, useState, useRef, type ReactNode } from "react";
 import * as charts from "echarts/core";
 import { CandlestickChart } from "echarts/charts";
@@ -171,7 +172,9 @@ export function PriceChart({
             (yieldSeries ? "此期至最新变化  " : "此期至最新变动率  ") +
               move(delta(b)),
             "观测数  " + b.count,
-          ].join("\n");
+          ]
+            .map(tr)
+            .join("\n");
         },
       },
       series: [

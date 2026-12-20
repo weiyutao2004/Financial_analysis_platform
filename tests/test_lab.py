@@ -33,7 +33,9 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(
         store, "engine", create_engine("sqlite:///" + str(tmp_path / "lab.db"))
     )
-    monkeypatch.setattr(main, "users", {})
+    monkeypatch.setattr(
+        main, "users", {"local": {"password": "fixture", "server_ai": True}}
+    )
     monkeypatch.setattr(advisor, "SESSIONS", {})
     monkeypatch.setenv("HENGCHUAN_AI_BASE_URL", "http://127.0.0.1:11434/v1")
     monkeypatch.setenv("HENGCHUAN_AI_MODEL", "local-test")
@@ -44,6 +46,7 @@ def client(tmp_path, monkeypatch):
 
     monkeypatch.setattr(httpx, "stream", no_requests)
     with TestClient(main.app) as c:
+        c.auth = ("local", "fixture")
         c.headers["X-Bond-Desk"] = "1"
         yield c
 

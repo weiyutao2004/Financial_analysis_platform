@@ -1,3 +1,7 @@
+import type { Preferences, Update } from "./Account";
+import { yieldSource } from "./fundHistory";
+import { names } from "./common";
+import { tr } from "./i18n";
 import { useState } from "react";
 import { ArrowLeftRight, ArrowRight, Star } from "lucide-react";
 import {
@@ -216,94 +220,246 @@ export function Workbench({
   quote,
   recent,
   showAA,
+  prefs,
+  persist,
 }: {
   showAA: () => void;
+  prefs: Preferences;
+  persist: Update;
   go: (s: string) => void;
   quote: (p: Pair) => void;
   recent: string[];
 } & Props) {
-  const eur = rates(m, dollarEuro).slice(-90);
-  const h = creditHistory(m, "国债");
-  const aa = creditCell(h, "国债", "AA", m.credit?.tenors.indexOf(3) ?? 1, 3);
-  const move = aa?.move(5);
+  const baseline = ["EUR/USD", "credit:AA:3"];
+  const history = creditHistory(m, "国债");
+  const choices = new Map<string, string>();
+  for (const origin of codes)
+    for (const target of codes)
+      if (origin !== target)
+        choices.set(target + "/" + origin, target + "/" + origin);
+  for (const g of history.present)
+    for (const t of m.credit?.tenors ?? [])
+      choices.set(
+        "credit:" + g + ":" + t,
+        g + " · " + t + tr("年") + " " + tr("信用利差"),
+      );
+  for (const k of ["cn", "us", "cdb", "zero"] as const)
+    for (const t of m.tenors)
+      choices.set("yield:" + k + ":" + t, tr(names[k]) + " · " + t + "Y");
+  for (const k of Object.keys(m.fundYields ?? {}))
+    choices.set("fund:" + k, k + " · " + tr("七日年化"));
+  for (const k of Object.keys(m.benchmarks?.series ?? {}))
+    choices.set("rate:" + k, k + " · " + tr("基准利率"));
+  const [draft, edit] = useState<{ cards: string[]; days: number }>();
+  const cards = draft?.cards ?? prefs.cards ?? baseline;
+  const period = draft?.days ?? prefs.days ?? 90;
+  function widget(key: string, i: number) {
+    const [kind, s, t] = key.split(":");
+    const [target, origin] = key.split("/") as Currency[];
+    const pair = { target, origin };
+    const fx = choices.has(key) && key.includes("/");
+    const credit = kind === "credit";
+    const cell = credit
+      ? creditCell(history, "国债", s, m.credit?.tenors.indexOf(+t) ?? -1, 3)
+      : undefined;
+    const series =
+      kind === "rate"
+        ? m.benchmarks?.series[s]
+        : kind === "fund"
+          ? m.fundYields?.[s]
+          : kind === "yield" && Object.hasOwn(names, s)
+            ? m.series[s]
+            : undefined;
+    const data = fx
+      ? rates(m, pair)
+      : cell
+        ? cell.points.map((value, j) => ({ day: history.dates[j], value }))
+        : Object.entries(series ?? {})
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([day, v]) => ({
+              day,
+              value:
+                typeof v === "number"
+                  ? v
+                  : (v[kind === "fund" ? 0 : m.tenors.indexOf(+t)] as number),
+            }))
+            .filter((v) => Number.isFinite(v.value));
+    const last = data.at(-1),
+      sample = data.slice(-period);
+    const move = data.length > 5 ? last!.value - data.at(-6)!.value : undefined;
+    const title = choices.get(key) ?? key,
+      units = credit ? " bp" : fx ? "" : "%";
+    return (
+      <Panel
+        key={i}
+        title={title}
+        actions={
+          <span className="tag neutral">{last?.day ?? tr("暂无观测")}</span>
+        }
+      >
+        {draft && (
+          <div className="tools">
+            <select
+              aria-label={tr("选择首页指标") + " " + (i + 1)}
+              value={key}
+              onChange={(e) =>
+                edit({
+                  ...draft,
+                  cards: cards.map((v, j) => (j === i ? e.target.value : v)),
+                })
+              }
+            >
+              {Array.from(choices, ([k, n]) => (
+                <option key={k} value={k}>
+                  {n}
+                </option>
+              ))}
+            </select>
+            <button
+              disabled={!i}
+              onClick={() => {
+                const copy = cards.slice();
+                [copy[i], copy[i - 1]] = [copy[i - 1], copy[i]];
+                edit({ ...draft, cards: copy });
+              }}
+            >
+              {tr("前移")}
+            </button>
+            <button
+              disabled={cards.length < 2}
+              onClick={() =>
+                edit({ ...draft, cards: cards.filter((_, j) => i !== j) })
+              }
+            >
+              {tr("移除")}
+            </button>
+          </div>
+        )}
+        <div className="desk-quote">
+          <strong>
+            {fmt(
+              last?.value,
+              credit ? 2 : fx ? priceDigits(last?.value ?? 1) : 4,
+            )}
+          </strong>{" "}
+          {fx ? origin + " / " + target : credit ? tr("bp / 对国债") : units}
+        </div>
+        {last && (
+          <Chart
+            tiny={i !== 0}
+            height={i === 0 ? 185 : 116}
+            labels={sample.map((v) => v.day)}
+            decimals={fx ? 5 : 4}
+            lines={[
+              {
+                name: title,
+                data: sample.map((v) => v.value),
+                notes:
+                  kind === "fund"
+                    ? sample.map((v) =>
+                        tr(yieldSource[m.fundYields![s][v.day][1]]),
+                      )
+                    : undefined,
+                color: credit ? "#376ace" : undefined,
+              },
+            ]}
+          />
+        )}
+        <div className="toolbar">
+          <span className="muted">
+            {tr("近 5 期变化")}　
+            {move == null
+              ? "—"
+              : signed(move, fx ? 5 : 2) +
+                (credit ? " bp" : fx ? "" : tr(" 个百分点"))}
+          </span>
+          {fx ? (
+            <button className="primary" onClick={() => open(pair)}>
+              {tr("试算即期套息")}
+              <ArrowRight size={14} />
+            </button>
+          ) : (
+            <button
+              onClick={
+                credit
+                  ? showAA
+                  : () =>
+                      go(
+                        kind === "fund"
+                          ? "货币基金"
+                          : kind === "rate"
+                            ? "基准利率"
+                            : "收益率曲线",
+                      )
+              }
+            >
+              {tr(credit ? "查看评级矩阵" : "查看详情")}
+              <ArrowRight size={14} />
+            </button>
+          )}
+        </div>
+      </Panel>
+    );
+  }
   return (
     <>
       <div className="toolbar">
         <div className="market-caption">
-          研究工作台 <span>行情日期按各市场最新可用观测显示</span>
+          {tr("研究工作台")}{" "}
+          <span>{tr("行情日期按各市场最新可用观测显示")}</span>
         </div>
         <div className="tools">
-          <small>最近研究</small>
-          {recent.length ? (
-            recent.map((x) => (
-              <button key={x} onClick={() => go(x)}>
-                {x === "即期换汇" ? "即期套息" : x}
+          {draft ? (
+            <>
+              <select
+                value={period}
+                onChange={(e) => edit({ ...draft, days: +e.target.value })}
+              >
+                {[30, 90, 365, 0].map((n) => (
+                  <option key={n} value={n}>
+                    {n ? n + tr(" 期") : tr("全部")}
+                  </option>
+                ))}
+              </select>
+              <button
+                disabled={cards.length >= 8}
+                onClick={() => edit({ ...draft, cards: [...cards, "USD/CNY"] })}
+              >
+                {tr("添加卡片")}
               </button>
-            ))
+              <button onClick={() => edit({ cards: baseline, days: 90 })}>
+                {tr("恢复默认")}
+              </button>
+              <button onClick={() => edit(undefined)}>{tr("取消")}</button>
+              <button
+                className="primary"
+                onClick={() => {
+                  persist(draft);
+                  edit(undefined);
+                }}
+              >
+                {tr("保存布局")}
+              </button>
+            </>
           ) : (
-            <span className="muted">暂无记录</span>
+            <button onClick={() => edit({ cards, days: period })}>
+              {tr("自定义首页")}
+            </button>
           )}
         </div>
       </div>
-      <div className="desk-cards">
-        <Panel
-          title="外汇研究 · EUR/USD"
-          actions={
-            <span className="tag neutral">{eur.at(-1)?.day ?? "暂无观测"}</span>
-          }
-        >
-          <div className="desk-quote">
-            <strong>{fmt(eur.at(-1)?.value, 5)}</strong> 美元 / 欧元
-          </div>
-          {eur.length > 0 && (
-            <Chart
-              tiny
-              height={116}
-              labels={eur.map((x) => x.day)}
-              lines={[{ name: "EUR/USD", data: eur.map((x) => x.value) }]}
-            />
-          )}
-          <div className="toolbar">
-            <span className="muted">美元换欧元 · 比较持有与融资</span>
-            <button className="primary" onClick={() => open(dollarEuro)}>
-              试算即期套息 <ArrowRight size={14} />
+      <div className="desk-cards">{cards.map(widget)}</div>
+      <div className="tools">
+        <small>{tr("最近研究")}</small>
+        {recent.length ? (
+          recent.map((x) => (
+            <button key={x} onClick={() => go(x)}>
+              {tr(x === "即期换汇" ? "即期套息" : x)}
             </button>
-          </div>
-        </Panel>
-        <Panel
-          title="信用债 · AA 企业债 3 年"
-          actions={
-            <span className="tag neutral">
-              {aa ? h.dates.at(-1) : "暂无观测"}
-            </span>
-          }
-        >
-          <div className="desk-quote">
-            <strong>{fmt(aa?.spread)}</strong> bp / 对国债
-          </div>
-          {aa && (
-            <Chart
-              tiny
-              height={116}
-              labels={h.dates.slice(-90)}
-              lines={[
-                {
-                  name: "信用利差",
-                  data: aa.points.slice(-90),
-                  color: "#376ace",
-                },
-              ]}
-            />
-          )}
-          <div className="toolbar">
-            <span className="muted">
-              近 5 期变化　{move == null ? "—" : signed(move)} bp
-            </span>
-            <button className="primary" onClick={showAA}>
-              查看评级矩阵 <ArrowRight size={14} />
-            </button>
-          </div>
-        </Panel>
+          ))
+        ) : (
+          <span className="muted">{tr("暂无记录")}</span>
+        )}
       </div>
       <Panel
         title="自选汇率"
@@ -336,7 +492,7 @@ export function Workbench({
         <p>
           {watch.length
             ? "涨跌幅与前一报价日比较。点击货币对查看行情。"
-            : "在货币对行情中加星，保存在本机浏览器。"}
+            : "在货币对行情中加星，跟随账号保存。"}
         </p>
       </Panel>
       <Panel title="常用研究">

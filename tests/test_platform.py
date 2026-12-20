@@ -150,8 +150,11 @@ def test_official_formats():
 def client(tmp_path, monkeypatch):
     db = create_engine("sqlite:///" + str(tmp_path / "test.db"))
     monkeypatch.setattr(store, "engine", db)
-    monkeypatch.setattr(main, "users", {})
+    monkeypatch.setattr(
+        main, "users", {"local": {"password": "fixture", "server_ai": True}}
+    )
     with TestClient(main.app, headers={"X-Bond-Desk": "1"}) as client:
+        client.auth = ("local", "fixture")
         yield client
 
 

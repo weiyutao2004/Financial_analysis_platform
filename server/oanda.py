@@ -51,6 +51,22 @@ class Settings:
 
 def settings():
     values = {}
+    path = CONFIG.with_suffix(".enc")
+    if path.exists() and not any(
+        key in os.environ
+        for key in ("OANDA_API_TOKEN", "OANDA_ACCOUNT_ID", "OANDA_INSTRUMENTS")
+    ):
+        from cryptography.fernet import InvalidToken
+
+        from .accounts import vault
+
+        try:
+            data = json.loads(vault().decrypt(path.read_bytes()))
+            return validate(
+                Settings(data["token"], data["account"], tuple(data["symbols"]))
+            )
+        except InvalidToken:
+            raise FeedError("无法解密行情配置，请检查主密钥") from None
     if CONFIG.is_file():
         if os.name == "posix" and CONFIG.stat().st_mode & 0o077:
             raise FeedError("请先执行 chmod 600 data/oanda.env 保护密钥")
@@ -329,6 +345,12 @@ def configure():
         )
     )
     CONFIG.parent.mkdir(exist_ok=True, mode=0o700)
+    if CONFIG.with_suffix(".enc").exists():
+        from .admin import save_config
+
+        save_config(cfg)
+        print("已加密更新 data/oanda.enc，环境变量优先，重启服务后生效。")
+        return
     with tempfile.NamedTemporaryFile(mode="w", dir=CONFIG.parent, delete=False) as f:
         f.write(
             f"OANDA_API_TOKEN={token}\nOANDA_ACCOUNT_ID={account}\nOANDA_INSTRUMENTS={','.join(cfg.symbols)}\n"

@@ -1,6 +1,7 @@
 import { BenchmarkTable } from "./Benchmarks";
 import { CreditSources } from "./Credit";
-import { sourceCatalog } from "./sourceData";
+import { tr } from "./i18n";
+import { sourceCatalog, type Scope } from "./sourceData";
 import { SourceActions } from "./SourceActions";
 import { OnshoreSources } from "./Spot";
 import { ResearchSources } from "./Research";
@@ -443,134 +444,259 @@ function repeatDates(series: Record<string, number[]>) {
   );
 }
 export function Sources({ m }: { m: Market }) {
-  const reports = Object.values(m.reports);
+  const [group, change] = useState("all"),
+    [text, search] = useState("");
+  const groups = [
+    ["market", "债券与汇率", m.reports],
+    ["onshore", "即期换汇", m.onshore?.reports],
+    ["credit", "信用债", m.credit?.reports],
+    ["benchmarks", "基准利率", m.benchmarks?.reports],
+    ["research", "基金与期货", m.research?.reports],
+  ] as const;
+  const catalog = groups.flatMap(([scope, label, map]) =>
+    Object.entries(map ?? {}).map(([k, r]) => ({
+      scope: scope as Scope,
+      label,
+      k,
+      r,
+    })),
+  );
+  const reports = catalog.map((x) => x.r);
+  const valid = (s: string) => ["已校验", "格式通过"].includes(s);
+  const shown = catalog.filter(
+    ({ scope, label, k, r }) =>
+      (group === "all" ||
+        group === scope ||
+        (group === "issue" && !valid(r.state))) &&
+      [k, label, r.name, tr(label), tr(r.name), r.state]
+        .join(" ")
+        .toLowerCase()
+        .includes(text.trim().toLowerCase()),
+  );
   return (
     <>
-      <Metrics
-        items={[
-          [
-            "通过基础校验",
-            reports.filter((r) => r.state === "已校验").length +
-              " / " +
-              reports.length,
-          ],
-          ["快照编号", "#" + m.id],
-          ["汇率月末样本", Object.keys(m.history).length + " / 25"],
-          ["采集时间 · 北京", time(m.asof)],
-        ]}
-      />
       <Panel
-        title="数据接入状态"
+        title="数据目录"
         actions={
           <button
             onClick={() => download("数据来源-快照" + m.id, sourceCatalog(m))}
           >
             <Download size={15} />
-            导出来源清单
+            {tr("导出来源清单")}
           </button>
         }
       >
-        <p>
-          工作台采用公开数据副本。直连行情只用于交叉检查。每个来源独立校验日期、数值、重复与缺失，失败时保留前一批次。点击来源名称打开上游链接。“查看”和“导出”使用当前快照保存的数据，包含缓存记录。
-        </p>
-        <div className="scroll">
+        <div className="tools source-filters">
+          <input
+            type="search"
+            placeholder={tr("搜索指标、来源或代码")}
+            value={text}
+            onChange={(e) => search(e.target.value)}
+          />
+          {[
+            ["all", "全部"],
+            ...groups.map(([s, l]) => [s, l]),
+            ["issue", "需关注"],
+          ].map(([s, l]) => (
+            <button
+              key={s}
+              className={s === group ? "primary" : ""}
+              onClick={() => change(s)}
+            >
+              {tr(l)}
+            </button>
+          ))}
+        </div>
+        <div className="scroll catalog">
           <table>
             <thead>
               <tr>
-                <th>来源与指标</th>
-                <th>快照数据</th>
-                <th>状态</th>
-                <th>最近观测</th>
-                <th>相邻同值</th>
-                <th>记录数</th>
-                <th>文件 SHA-256</th>
-                <th>说明</th>
+                {[
+                  "分组",
+                  "指标",
+                  "来源",
+                  "最近观测",
+                  "记录数",
+                  "状态",
+                  "快照数据",
+                ].map((k) => (
+                  <th key={k}>{tr(k)}</th>
+                ))}
               </tr>
             </thead>
             <tbody>
-              {Object.entries(m.reports).map(([k, r]) => (
-                <tr key={r.name}>
+              {shown.map(({ scope, k, label, r }) => (
+                <tr key={scope + k}>
+                  <td>{tr(label)}</td>
+                  <td>
+                    <b>{k}</b>
+                  </td>
                   <td>
                     <a href={r.url} target="_blank" rel="noreferrer">
-                      {r.name} <ExternalLink size={12} />
+                      {r.name}
                     </a>
+                  </td>
+                  <td>{r.last || "—"}</td>
+                  <td>{r.count}</td>
+                  <td>
+                    <span
+                      title={r.error}
+                      className={"tag " + (valid(r.state) ? "" : "warn")}
+                    >
+                      {tr(r.state)}
+                    </span>
                   </td>
                   <td>
                     <SourceActions
                       m={m}
-                      scope="market"
+                      scope={scope}
                       code={k}
                       name={r.name}
                       count={r.count}
                     />
                   </td>
-                  <td>
-                    <span
-                      className={"tag " + (r.state === "已校验" ? "" : "warn")}
-                    >
-                      {r.state}
-                    </span>
-                  </td>
-                  <td>{r.last || "—"}</td>
-                  <td>{repeatDates(m.series[k])}</td>
-                  <td>{r.count}</td>
-                  <td title={r.sha256}>{r.sha256?.slice(0, 10) || "—"}</td>
-                  <td>{r.error || "距采集日 " + r.age + " 天"}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <div className="tools source-note">
-          月末 USD/CNH · {Object.keys(m.history).length} 条{" "}
-          <SourceActions
-            m={m}
-            scope="market"
-            code="history"
-            name="月末 USD/CNH"
-            count={Object.keys(m.history).length}
+        {!shown.length && <p>{tr("没有符合条件的记录。")}</p>}
+      </Panel>
+      <details>
+        <summary>{tr("展开原始来源、文件校验和与交叉检查")}</summary>
+        <div className="stack">
+          {" "}
+          <Metrics
+            items={[
+              [
+                "通过基础校验",
+                reports.filter((r) => valid(r.state)).length +
+                  " / " +
+                  reports.length,
+              ],
+              ["快照编号", "#" + m.id],
+              ["汇率月末样本", Object.keys(m.history).length + " / 25"],
+              ["采集时间 · 北京", time(m.asof)],
+            ]}
           />
+          <Panel
+            title="数据接入状态"
+            actions={
+              <button
+                onClick={() =>
+                  download("数据来源-快照" + m.id, sourceCatalog(m))
+                }
+              >
+                <Download size={15} />
+                导出来源清单
+              </button>
+            }
+          >
+            <p>
+              工作台采用公开数据副本。直连行情只用于交叉检查。每个来源独立校验日期、数值、重复与缺失，失败时保留前一批次。点击来源名称打开上游链接。“查看”和“导出”使用当前快照保存的数据，包含缓存记录。
+            </p>
+            <div className="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>来源与指标</th>
+                    <th>快照数据</th>
+                    <th>状态</th>
+                    <th>最近观测</th>
+                    <th>相邻同值</th>
+                    <th>记录数</th>
+                    <th>文件 SHA-256</th>
+                    <th>说明</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Object.entries(m.reports).map(([k, r]) => (
+                    <tr key={r.name}>
+                      <td>
+                        <a href={r.url} target="_blank" rel="noreferrer">
+                          {r.name} <ExternalLink size={12} />
+                        </a>
+                      </td>
+                      <td>
+                        <SourceActions
+                          m={m}
+                          scope="market"
+                          code={k}
+                          name={r.name}
+                          count={r.count}
+                        />
+                      </td>
+                      <td>
+                        <span
+                          className={
+                            "tag " + (r.state === "已校验" ? "" : "warn")
+                          }
+                        >
+                          {r.state}
+                        </span>
+                      </td>
+                      <td>{r.last || "—"}</td>
+                      <td>{repeatDates(m.series[k])}</td>
+                      <td>{r.count}</td>
+                      <td title={r.sha256}>{r.sha256?.slice(0, 10) || "—"}</td>
+                      <td>{r.error || "距采集日 " + r.age + " 天"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="tools source-note">
+              月末 USD/CNH · {Object.keys(m.history).length} 条{" "}
+              <SourceActions
+                m={m}
+                scope="market"
+                code="history"
+                name="月末 USD/CNH"
+                count={Object.keys(m.history).length}
+              />
+            </div>
+            <p>
+              相邻同值表示所有选中期限的数值均与上期相同，悬停查看日期。日频超过
+              5 个自然日、月频超过 70
+              日标为过期。美债为财政部平价收益率，中债为到期或即期收益率。基准曲线与汇率中间参考值均不可当作可执行报价。
+            </p>
+          </Panel>
+          <CreditSources m={m} />
+          <OnshoreSources m={m} />
+          <BenchmarkTable m={m} />
+          <ResearchSources m={m} />
+          <Panel title="交叉核验">
+            <table>
+              <thead>
+                <tr>
+                  <th>核对项</th>
+                  <th>样本量</th>
+                  <th>最大偏差 bp</th>
+                  <th>平均偏差 bp</th>
+                  <th>阈值 bp</th>
+                  <th>结果</th>
+                </tr>
+              </thead>
+              <tbody>
+                {m.checks.map((c) => (
+                  <tr key={c.name}>
+                    <td>{c.name}</td>
+                    <td>{c.n}</td>
+                    <td>{fmt(c.max, 4)}</td>
+                    <td>{fmt(c.mean, 4)}</td>
+                    <td>{c.limit}</td>
+                    <td>{c.ok ? "通过" : "待复核"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p>
+              GS10 只核验最近 12 个已发布月份的 10
+              年期日均。同源汇率互逆检查仅验证方向。无同日样本或直连失败时该项不计入，尚无独立验证的来源仅供研究。
+            </p>
+          </Panel>
         </div>
-        <p>
-          相邻同值表示所有选中期限的数值均与上期相同，悬停查看日期。日频超过 5
-          个自然日、月频超过 70
-          日标为过期。美债为财政部平价收益率，中债为到期或即期收益率。基准曲线与汇率中间参考值均不可当作可执行报价。
-        </p>
-      </Panel>
-      <CreditSources m={m} />
-      <OnshoreSources m={m} />
-      <BenchmarkTable m={m} />
-      <ResearchSources m={m} />
-      <Panel title="交叉核验">
-        <table>
-          <thead>
-            <tr>
-              <th>核对项</th>
-              <th>样本量</th>
-              <th>最大偏差 bp</th>
-              <th>平均偏差 bp</th>
-              <th>阈值 bp</th>
-              <th>结果</th>
-            </tr>
-          </thead>
-          <tbody>
-            {m.checks.map((c) => (
-              <tr key={c.name}>
-                <td>{c.name}</td>
-                <td>{c.n}</td>
-                <td>{fmt(c.max, 4)}</td>
-                <td>{fmt(c.mean, 4)}</td>
-                <td>{c.limit}</td>
-                <td>{c.ok ? "通过" : "待复核"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p>
-          GS10 只核验最近 12 个已发布月份的 10
-          年期日均。同源汇率互逆检查仅验证方向。无同日样本或直连失败时该项不计入，尚无独立验证的来源仅供研究。
-        </p>
-      </Panel>
+      </details>
     </>
   );
 }

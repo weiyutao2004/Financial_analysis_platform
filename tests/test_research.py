@@ -212,8 +212,11 @@ def test_api_no_market_mutations(tmp_path, monkeypatch):
     monkeypatch.setattr(
         store, "engine", create_engine("sqlite:///" + str(tmp_path / "data.db"))
     )
-    monkeypatch.setattr(main, "users", {})
+    monkeypatch.setattr(
+        main, "users", {"local": {"password": "fixture", "server_ai": True}}
+    )
     with TestClient(main.app) as client:
+        client.auth = ("local", "fixture")
         cfg = settings().model_dump(mode="json")
         store.save_market({"asof": "2024-01-22"})
         path = "/api/backtest?snapshot=1"

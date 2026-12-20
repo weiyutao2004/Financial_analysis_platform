@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import {
   api,
+  workspace,
   Panel,
   Export,
   download,
@@ -142,6 +143,7 @@ function useFeed() {
     function connect() {
       const url = new URL("/api/live/ws", location.href);
       url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+      url.searchParams.set("workspace", workspace);
       ws = new WebSocket(url);
       ws.onmessage = (e) => receive(JSON.parse(e.data), "WebSocket");
       ws.onclose = () => {
@@ -171,35 +173,11 @@ function useFeed() {
 
 function Guide() {
   return (
-    <Panel
-      title="连接 OANDA Practice"
-      actions={<span className="tag neutral">仅获取行情</span>}
-    >
-      <div className="live-guide">
-        <div>
-          <h3>1　配置模拟账户</h3>
-          <p>
-            在 Linux
-            服务器的项目目录运行，按提示输入令牌。只有一个模拟账户时可跳过账户
-            ID。
-          </p>
-          <code>.venv/bin/python -m server.oanda --setup</code>
-        </div>
-        <div>
-          <h3>2　检查再重启</h3>
-          <p>
-            自检会读取可用品种、报价、分钟线和流式消息。验证后重启衡川服务。
-          </p>
-          <code>.venv/bin/python -m server.oanda --check</code>
-        </div>
-        <div>
-          <h3>3　创建虚拟账户</h3>
-          <p>
-            支持环境变量 OANDA_API_TOKEN 与
-            OANDA_ACCOUNT_ID。密钥只存放在服务器，页面不会读取或显示。模拟交易不会向券商发送订单。
-          </p>
-        </div>
-      </div>
+    <Panel title="OANDA Practice">
+      <p>
+        请联系管理员在管理后台配置行情。用户无需提供 OANDA
+        密钥。模拟交易只记录在个人账本，不向券商发送订单。
+      </p>
     </Panel>
   );
 }
@@ -874,14 +852,17 @@ export function LiveDesk() {
   const [wanted, pick] = useState("");
   const [id, select] = useState(() => {
     try {
-      return Number(sessionStorage.getItem("intraday-id")) || 0;
+      return Number(sessionStorage.getItem("intraday-id:" + workspace)) || 0;
     } catch {
       return 0;
     }
   });
   useEffect(() => {
     try {
-      sessionStorage.setItem("intraday-id", String(Math.max(id, 0)));
+      sessionStorage.setItem(
+        "intraday-id:" + workspace,
+        String(Math.max(id, 0)),
+      );
     } catch {
       /* Optional. */
     }

@@ -22,13 +22,16 @@ TERMS = {"leverage": 5, "allocation": 20}
 
 @pytest.fixture
 def fixture(tmp_path, monkeypatch):
-    monkeypatch.setattr(main, "users", {})
+    monkeypatch.setattr(
+        main, "users", {"local": {"password": "fixture", "server_ai": True}}
+    )
     monkeypatch.setattr(
         store, "engine", create_engine("sqlite:///" + str(tmp_path / "live.db"))
     )
     now = [BASE]
     monkeypatch.setattr(live, "time", lambda: now[0])
     with TestClient(main.app, headers={"X-Bond-Desk": "1"}) as c:
+        c.auth = ("local", "fixture")
         feed = main.app.state.feed
         feed.discover(INFO)
         yield c, feed, now

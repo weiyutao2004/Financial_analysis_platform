@@ -12,6 +12,7 @@ import {
 import { PairPicker } from "./FxMarket";
 import { pairName, type Pair } from "./cross";
 import "./lab.css";
+import { tr } from "./i18n";
 
 type Go = (s: string) => void;
 type Model = {
@@ -114,11 +115,13 @@ export function ModelSettings({ go }: { go: Go }) {
                 note("");
               }}
             >
-              {Object.entries(providers).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
+              {Object.entries(providers)
+                .filter(([k]) => k !== "server" || state?.serverModel)
+                .map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
             </select>
           </label>
           {provider === "server" ? (
@@ -144,7 +147,7 @@ export function ModelSettings({ go }: { go: Go }) {
                   autoComplete="off"
                   type="password"
                   value={key}
-                  placeholder="只保存在当前服务进程内"
+                  placeholder="仅当前登录会话使用"
                   onChange={(e) => secret(e.target.value)}
                 />
               </label>
@@ -184,7 +187,7 @@ export function ModelSettings({ go }: { go: Go }) {
         )}
         {message && <p role="status">{message}</p>}
         <p>
-          启用配置不会请求模型。测试发送一条简短消息，可产生调用费用。配置对同账号的窗口生效，服务重启后需再次启用。
+          启用配置不会请求模型。测试发送一条简短消息，可产生调用费用。配置仅对本次登录生效。
         </p>
       </Panel>
       <div className="stack">
@@ -211,12 +214,9 @@ export function ModelSettings({ go }: { go: Go }) {
             无需密钥。个人模拟账户、实际持仓和上传的文件不会自动传给模型。平台没有实盘交易接口。
           </p>
         </Panel>
-        <Panel title="本地模型或其他兼容服务">
+        <Panel title="个人模型与费用">
           <p>
-            支持 OpenAI Chat Completions 协议。启动前在服务器设置
-            HENGCHUAN_AI_BASE_URL、HENGCHUAN_AI_MODEL 和可选的
-            HENGCHUAN_AI_KEY。接口地址填写到 /v1，例如本机 Ollama 可用
-            http://127.0.0.1:11434/v1。远程服务需 HTTPS 和密钥。
+            密钥仅在当前登录会话使用，退出或过期后清除。调用由你的服务商计费。不配置模型也可手动模拟和回测。
           </p>
         </Panel>
       </div>
@@ -287,6 +287,7 @@ export function Advisor({
     };
   }, []);
   const request = {
+    language: document.documentElement.lang === "en" ? "en" : "zh",
     snapshot: m.id,
     topic,
     ...pair,
@@ -452,7 +453,7 @@ export function Advisor({
                   <small>
                     #{r.snapshot} · {topics[r.topic]} · {time(r.created)}
                   </small>
-                  <b>{r.prompt}</b>
+                  <b translate="no">{r.prompt}</b>
                 </button>
               ))}
             </div>
@@ -473,8 +474,8 @@ export function Advisor({
                   快照 #{record.snapshot} · {record.model} ·{" "}
                   {time(record.created)}
                 </small>
-                <h3>{record.prompt}</h3>
-                <div>{record.answer}</div>
+                <h3 translate="no">{record.prompt}</h3>
+                <div translate="no">{record.answer}</div>
                 <details className="explain">
                   <summary>查看本次计算依据</summary>
                   <pre className="lab-json">
@@ -496,7 +497,7 @@ export function Advisor({
             )}
             <div className="tools">
               {suggestions[topic].map((s) => (
-                <button key={s} onClick={() => write(s)}>
+                <button key={s} onClick={() => write(tr(s))}>
                   {s}
                 </button>
               ))}

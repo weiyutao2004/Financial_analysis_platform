@@ -286,8 +286,11 @@ def test_api_is_snapshot_scoped_and_read_only(tmp_path, monkeypatch):
     monkeypatch.setattr(
         store, "engine", create_engine("sqlite:///" + str(tmp_path / "spot.db"))
     )
-    monkeypatch.setattr(main, "users", {})
+    monkeypatch.setattr(
+        main, "users", {"local": {"password": "fixture", "server_ai": True}}
+    )
     with TestClient(main.app) as client:
+        client.auth = ("local", "fixture")
         store.save_market({"asof": "2024-01-17"})
         store.save_market({"asof": "2024-01-22"})
         path = "/api/spot?snapshot="
