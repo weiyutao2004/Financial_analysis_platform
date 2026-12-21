@@ -1112,12 +1112,15 @@ function Fills({ a, digits }: { a: Account; digits: number }) {
   );
 }
 
-export function LiveDesk() {
+export function LiveDesk({ initial }: { initial?: number }) {
   const { state: s, mode, problem } = useFeed();
   const [wanted, pick] = useState("");
   const [id, select] = useState(() => {
     try {
-      return Number(sessionStorage.getItem("intraday-id:" + workspace)) || 0;
+      return (
+        initial ??
+        (Number(sessionStorage.getItem("intraday-id:" + workspace)) || 0)
+      );
     } catch {
       return 0;
     }

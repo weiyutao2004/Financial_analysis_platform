@@ -17,3 +17,4 @@ scipy>=1.14,<2
 statsmodels>=0.14.6,<0.15
 scikit-learn>=1.6,<1.9
 lightgbm>=4.6,<5
+wasmtime==51.0.0; platform_system == "Linux" and platform_machine == "x86_64"

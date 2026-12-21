@@ -226,6 +226,7 @@ export function ModelSettings({ go }: { go: Go }) {
 
 type Topic = "market" | "spot" | "bonds";
 export type Launch = {
+  text?: string;
   pair: Pair;
   scenario?: Record<string, unknown>;
   topic: Topic;
@@ -269,7 +270,7 @@ export function Advisor({
   const [scenario, load] = useState(initial.scenario);
   const [term, setTerm] = useState(30),
     [spread, setSpread] = useState(5);
-  const [text, write] = useState("");
+  const [text, write] = useState(initial.text ?? "");
   const [list, save] = useState<RecordItem[]>([]);
   const [record, pick] = useState<RecordItem>();
   const [tools, allow] = useState(false);

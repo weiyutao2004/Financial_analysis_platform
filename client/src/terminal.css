@@ -1,0 +1,449 @@
+.workspace.terminal {
+  display: block;
+  min-height: 100dvh;
+  background: #f3f6f8;
+}
+.terminal main,
+.skyinner {
+  max-width: 1660px;
+  margin: auto;
+  min-width: 0;
+}
+.skybar {
+  background: #102839;
+  color: #fff;
+}
+.skyinner,
+.navactions,
+.skyinner nav,
+.sectiontabs {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.skyinner {
+  padding: 0 26px;
+  gap: 25px;
+}
+.skybar button:is(.identity, .navsearch, .profile),
+.skybar nav button {
+  background: transparent;
+  border: 0;
+  font-size: 14px;
+  color: #c3d1dc;
+}
+.skybar .identity {
+  font-weight: 650;
+  font-size: 17px !important;
+  color: white !important;
+  padding: 0;
+  letter-spacing: 0.4px;
+}
+.identity img {
+  width: 27px;
+}
+.skybar nav button {
+  height: 58px;
+  font-weight: 500;
+  border-radius: 0;
+  padding: 0 17px;
+  border-bottom: 3px solid transparent;
+  border-top: 3px solid transparent;
+}
+.skybar nav button:is(:hover, [aria-pressed="true"]) {
+  color: white;
+  background: #ffffff08;
+  border-bottom-color: #37d3b8;
+}
+.navactions {
+  margin-left: auto;
+  position: relative;
+  gap: 12px;
+}
+.skybar .navsearch {
+  background: #ffffff0d !important;
+  border: 1px solid #ffffff23 !important;
+  font-size: 13px !important;
+  padding: 7px 12px;
+  gap: 12px;
+}
+.skybar button.profile {
+  padding: 8px 0;
+  color: #e9f4ff;
+}
+.profile span {
+  max-width: 94px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.navsearch kbd {
+  font: 11px inherit;
+  color: #87a4b9;
+}
+.navpop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 9px);
+  z-index: 50;
+  background: white;
+  box-shadow: 0 10px 38px #132d4624;
+  border-radius: 10px;
+  border: 1px solid var(--edge);
+  color: var(--blue);
+  padding: 12px;
+  max-height: 70vh;
+  overflow: auto;
+}
+.navpop small {
+  color: var(--dim);
+  font-size: 12px;
+  padding: 4px;
+}
+.navpop button {
+  border: 0;
+  justify-content: flex-start;
+  padding: 9px;
+  width: 100%;
+}
+.navpop button:hover {
+  background: #e8f5f2;
+}
+.profilemenu {
+  width: 238px;
+  display: grid;
+  gap: 4px;
+}
+.profilemenu .account-line {
+  border-top: 1px solid var(--edge);
+  margin: 0;
+  padding-top: 8px;
+  gap: 0;
+}
+.profilemenu .language {
+  padding: 3px 9px;
+}
+.navpop.results {
+  width: min(440px, 94vw);
+}
+.results .tools {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.results .tools input {
+  flex: 1;
+  padding: 10px;
+  min-width: 0;
+}
+.results .tools button {
+  width: auto;
+}
+.results button small {
+  margin-left: auto;
+}
+.contextbar {
+  background: white;
+  border-bottom: 1px solid var(--edge);
+}
+.contextbar .skyinner {
+  padding-block: 10px;
+  gap: 12px;
+  min-height: 59px;
+  flex-wrap: wrap;
+}
+.contextbar select {
+  padding: 7px 10px;
+  max-width: 100%;
+  font-size: 13px;
+  min-height: 34px;
+}
+.sectiontabs {
+  flex-wrap: wrap;
+}
+.sectiontabs button {
+  background: transparent;
+  border: 0;
+  padding: 8px 16px;
+  color: #506576;
+}
+.sectiontabs button:is(:hover, [aria-pressed="true"]) {
+  color: #007864;
+  background: #e5f5f2;
+  font-weight: 600;
+}
+.sectiontabs b {
+  margin-right: 12px;
+}
+.contextbar .snapshot-tools {
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+.contextbar .snapshot-tools select {
+  padding-inline: 32px;
+}
+.snapshot-tools button {
+  font-size: 13px;
+  font-weight: 500;
+  padding: 7px 12px;
+}
+.contextbar .snapshot-tools .primary {
+  color: #087968;
+  background: #fff;
+  border-color: #cde0df;
+}
+.terminal .content {
+  padding: 20px 26px 32px;
+}
+.terminal .content > .warning,
+.terminal .content > .strategy-info {
+  margin: 0 0 14px;
+}
+.terminal .content > .warning {
+  font-size: 13px;
+  width: 100%;
+  justify-content: flex-start;
+}
+.terminal .panel,
+.terminal .card {
+  box-shadow: 0 1px 3px #172b4304;
+}
+.watchdesk,
+.codegrid {
+  display: grid;
+  grid-template-columns: minmax(300px, 26%) minmax(0, 1fr);
+  gap: 16px;
+}
+.watchdesk > .panel,
+.codegrid > .panel {
+  min-width: 0;
+}
+.watchdesk .desk-quote strong {
+  font-size: 29px;
+  letter-spacing: -0.3px;
+}
+.watchlist {
+  background: white;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  overflow: auto;
+  max-height: 601px;
+}
+.watchlist .toolbar {
+  padding: 11px 15px;
+  gap: 4px;
+}
+.watchlist .toolbar b {
+  margin-right: auto;
+}
+.watchlist .toolbar button {
+  font-size: 12px;
+  padding: 6px 9px;
+}
+.watchlist > button {
+  width: 100%;
+  border: none;
+  border-radius: 0;
+  justify-content: space-between;
+  border-left: 3px solid transparent;
+  border-top: 1px solid #ecf0f4;
+  padding: 10px 15px;
+  min-height: 58px;
+  text-align: left;
+}
+.watchlist > button span {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.watchlist > button b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+}
+.watchlist > button strong {
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 15px;
+}
+.watchlist > button small {
+  color: var(--dim);
+}
+.watchlist > button:is(:hover, [aria-pressed="true"]) {
+  background: #edf9f6;
+  border-left-color: #0b9884;
+  color: #007560;
+}
+.codegrid {
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 32%);
+}
+.codegrid h2 input {
+  min-width: 0;
+  width: 100%;
+  padding: 7px 10px;
+  font-size: 15px;
+}
+.codegrid .et-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.codegrid label,
+.codegrid input,
+.codegrid select {
+  min-width: 0;
+  width: 100%;
+}
+.editorframe {
+  border-radius: 9px;
+  overflow: hidden;
+  background: #132d41;
+  border: 1px solid #1a3f54;
+}
+.editorframe textarea,
+.terminal .et pre {
+  width: 100%;
+  background: #112838;
+  color: #d4ede6;
+  padding: 18px;
+  font:
+    14px/1.74 "JetBrains Mono",
+    Consolas,
+    monospace;
+  tab-size: 4;
+  white-space: pre;
+  overflow: auto;
+  border: 0;
+}
+.editorframe textarea {
+  resize: vertical;
+  min-height: 380px;
+  height: 45vh;
+  outline-offset: -2px;
+  display: block;
+}
+.terminal .et pre {
+  max-height: 400px;
+  font-size: 13px;
+  border-radius: 8px;
+}
+.terminal .explain {
+  margin-top: 14px;
+}
+.assumptions[open] summary {
+  margin-bottom: 12px;
+}
+.plan {
+  border: none;
+  padding: 0;
+  min-width: 0;
+}
+.plan .tools {
+  margin-top: 12px;
+}
+.terminal .et .et-head > select {
+  min-width: 0;
+  max-width: min(100%, 370px);
+}
+@media (max-width: 1180px) {
+  .skyinner {
+    gap: 15px;
+    padding-inline: 18px;
+  }
+  .skybar nav button {
+    padding-inline: 10px;
+  }
+  .navsearch span,
+  .navsearch kbd {
+    display: none;
+  }
+  .terminal .content {
+    padding-inline: 17px;
+  }
+}
+@media (max-width: 930px) {
+  .skybar .skyinner {
+    flex-wrap: wrap;
+    padding-top: 10px;
+    gap: 4px;
+  }
+  .skybar nav {
+    order: 3;
+    flex-basis: 100%;
+    overflow: auto;
+    scrollbar-width: none;
+  }
+  .skybar nav button {
+    height: 44px;
+    flex: 1 0 auto;
+  }
+  .watchdesk,
+  .codegrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .watchlist {
+    display: flex;
+    align-items: stretch;
+    border-radius: 9px;
+  }
+  .watchlist > .toolbar {
+    display: none;
+  }
+  .watchlist > button {
+    width: auto;
+    flex-shrink: 0;
+    display: grid;
+    gap: 3px;
+    padding: 10px 15px;
+    border-left: none;
+    border-bottom: 3px solid transparent;
+  }
+  .watchlist > button[aria-pressed="true"] {
+    border-bottom-color: var(--teal);
+  }
+  .watchlist > button small {
+    display: none;
+  }
+  .watchlist > button b {
+    max-width: 135px;
+  }
+  .contextbar .snapshot-tools {
+    margin-left: 0;
+  }
+}
+@media (max-width: 640px) {
+  .terminal .content {
+    padding: 12px;
+  }
+  .skyinner {
+    padding-inline: 12px;
+  }
+  .skybar nav button,
+  .sectiontabs button {
+    font-size: 13px;
+    padding-inline: 9px;
+  }
+  .contextbar .skyinner {
+    gap: 7px;
+  }
+  .contextbar .snapshot-tools {
+    gap: 5px;
+  }
+  .contextbar .snapshot-tools button {
+    font-size: 12px;
+    padding: 6px;
+  }
+  .contextbar .snapshot-tools select {
+    max-width: 170px;
+    padding-inline: 26px;
+    font-size: 12px;
+  }
+  .sectiontabs {
+    gap: 3px;
+  }
+  .terminal .et .panel-top {
+    gap: 8px;
+  }
+  .codegrid .et-fields {
+    grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  }
+}

@@ -1,4 +1,5 @@
 import type { Preferences, Update } from "./Account";
+import { useGet, type Directory, type Details } from "./EtfShared";
 import { yieldSource } from "./fundHistory";
 import { names } from "./common";
 import { tr } from "./i18n";
@@ -291,6 +292,7 @@ export function Workbench({
   go,
   quote,
   recent,
+  findEtf,
   showAA,
   prefs,
   persist,
@@ -301,6 +303,7 @@ export function Workbench({
   go: (s: string) => void;
   quote: (p: Pair) => void;
   recent: string[];
+  findEtf: (code: string) => void;
 } & Props) {
   const baseline = ["EUR/USD", "credit:AA:3"];
   const history = creditHistory(m, "国债");
@@ -338,7 +341,27 @@ export function Workbench({
     return display(key, seriesCache.get(key)!, mode, update);
   }
   choices.set("USD/CNH", "USD/CNH · " + tr("离岸人民币"));
-  function widget(key: string, i: number) {
+  const [focus, select] = useState("");
+  const [multi, layout] = useState(false);
+  const [span, adjust] = useState(0);
+  const catalog = useGet<Directory>("etf");
+  const etfs =
+    prefs.etfs ?? ["511090", "511360"].filter((c) => catalog.value?.quotes[c]);
+  const keys = [
+    ...new Set([
+      ...watch.map(pairName),
+      "USD/CNH",
+      ...cards,
+      "yield:cn:10",
+      "yield:us:10",
+      ...etfs.map((c) => "etf:" + c),
+    ]),
+  ];
+  const selected = keys.includes(focus) ? focus : keys[0];
+  const code = selected.split(":")[1],
+    ver = selected.startsWith("etf:") && catalog.value?.quotes[code]?.version;
+  const detail = useGet<Details>(ver ? "etf/" + code + "/" + ver : "");
+  function widget(key: string, i: number, compact = false) {
     const [kind, s, t] = key.split(":");
     const [target, origin] = key.split("/") as Currency[];
     const pair = { target, origin };
@@ -356,25 +379,62 @@ export function Workbench({
             ? m.series[s]
             : undefined;
     const fxData = fx ? currency(key, pair) : undefined;
-    const data: Point[] = fxData
-      ? fxData.data
-      : cell
-        ? cell.points.map((value, j) => ({ day: history.dates[j], value }))
-        : Object.entries(series ?? {})
-            .sort(([a], [b]) => a.localeCompare(b))
-            .map(([day, v]) => ({
-              day,
-              value:
-                typeof v === "number"
-                  ? v
-                  : (v[kind === "fund" ? 0 : m.tenors.indexOf(+t)] as number),
-            }))
-            .filter((v) => Number.isFinite(v.value));
+    const listed = kind === "etf" ? catalog.value?.quotes[s] : undefined;
+    const data: Point[] =
+      kind === "etf"
+        ? compact
+          ? listed
+            ? [{ day: listed.last, value: listed.price }]
+            : []
+          : (detail.value?.bars ?? []).map((b) => ({ day: b.d, value: b.c }))
+        : fxData
+          ? fxData.data
+          : cell
+            ? cell.points.map((value, j) => ({ day: history.dates[j], value }))
+            : Object.entries(series ?? {})
+                .sort(([a], [b]) => a.localeCompare(b))
+                .map(([day, v]) => ({
+                  day,
+                  value:
+                    typeof v === "number"
+                      ? v
+                      : (v[
+                          kind === "fund" ? 0 : m.tenors.indexOf(+t)
+                        ] as number),
+                }))
+                .filter((v) => Number.isFinite(v.value));
     const last = data.at(-1),
-      sample = data.slice(-period);
+      sample = data.slice(i === -1 ? -span : -period);
     const move = data.length > 5 ? last!.value - data.at(-6)!.value : undefined;
-    const title = choices.get(key) ?? key,
-      units = credit ? " bp" : fx ? "" : "%";
+    const title =
+        kind === "etf"
+          ? s + " · " + (catalog.value?.catalog[s]?.name ?? "ETF")
+          : (choices.get(key) ?? key),
+      units = credit ? " bp" : fx ? "" : listed ? " CNY" : "%";
+    if (compact)
+      return (
+        <button
+          key={key}
+          aria-pressed={key === selected}
+          onClick={() => select(key)}
+        >
+          <span>
+            <b>{title}</b>
+            <small>
+              {fxData?.state === "live"
+                ? tr("实时")
+                : (last?.day ?? tr("无数据"))}
+            </small>
+          </span>
+          <strong>
+            {fmt(
+              last?.value,
+              fx ? priceDigits(last?.value ?? 1) : credit ? 2 : listed ? 3 : 4,
+            )}
+            {last ? units : ""}
+          </strong>
+        </button>
+      );
     return (
       <Panel
         key={i}
@@ -425,6 +485,36 @@ export function Workbench({
             </button>
           </div>
         )}
+        {i === -1 && (
+          <div className="toolbar">
+            <span className="muted">
+              {listed
+                ? listed.source + " · v" + listed.version
+                : credit
+                  ? "信用利差"
+                  : fx
+                    ? key === "USD/CNH"
+                      ? "USD/CNH · 离岸"
+                      : "H.10 · " + tr("历史参考价")
+                    : tr("行情快照") + " #" + m.id}
+              　{last?.day}
+            </span>
+            <div className="tabs">
+              {[30, 90, 250, 0].map((n) => (
+                <button
+                  className={n === span ? "selected" : ""}
+                  key={n}
+                  onClick={() => adjust(n)}
+                >
+                  {n ? n + tr(" 期") : tr("全部")}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {i === -1 && !last && (
+          <p>{(kind === "etf" && detail.error) || tr("暂无观测")}</p>
+        )}
         <div className="desk-quote">
           <strong>
             {fmt(
@@ -437,8 +527,8 @@ export function Workbench({
         </div>
         {last && (
           <Chart
-            tiny={i !== 0}
-            height={i === 0 ? 185 : 116}
+            tiny={i > 0}
+            height={i < 0 ? 344 : i === 0 ? 185 : 116}
             labels={sample.map((v) => v.day)}
             decimals={fx ? 5 : 4}
             lines={[
@@ -477,9 +567,30 @@ export function Workbench({
             {move == null
               ? "—"
               : signed(move, fx ? 5 : 2) +
-                (credit ? " bp" : fx ? "" : tr(" 个百分点"))}
+                (credit ? " bp" : fx ? "" : listed ? " CNY" : tr(" 个百分点"))}
           </span>
-          {key === "USD/CNH" ? (
+          {i === -1 && last && (
+            <div className="tools">
+              <button
+                onClick={() =>
+                  download(title + ".csv", [
+                    ["日期", title],
+                    ...sample.map((r) => [r.day, r.value]),
+                  ])
+                }
+              >
+                导出
+              </button>
+              {fx && key !== "USD/CNH" && (
+                <button onClick={() => quote(pair)}>行情 K 线</button>
+              )}
+            </div>
+          )}
+          {kind === "etf" ? (
+            <button className="primary" onClick={() => findEtf(s)}>
+              债券 ETF →
+            </button>
+          ) : key === "USD/CNH" ? (
             <button className="primary" onClick={() => go("离岸行情")}>
               离岸行情 <ArrowRight size={14} />
             </button>
@@ -515,8 +626,7 @@ export function Workbench({
     <>
       <div className="toolbar">
         <div className="market-caption">
-          {tr("研究工作台")}{" "}
-          <span>{tr("行情日期按各市场最新可用观测显示")}</span>
+          {tr("自选行情")} <span>{tr("行情日期按各市场最新可用观测显示")}</span>
         </div>
         <div className="tools">
           <select
@@ -562,9 +672,14 @@ export function Workbench({
               </button>
             </>
           ) : (
-            <button onClick={() => edit({ cards, days: period })}>
-              {tr("自定义首页")}
-            </button>
+            <>
+              <button onClick={() => layout(!multi)}>
+                {tr(multi ? "返回自选" : "多图看板")}
+              </button>
+              <button onClick={() => edit({ cards, days: period })}>
+                {tr("自定义首页")}
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -599,7 +714,21 @@ export function Workbench({
           </button>
         </div>
       )}
-      <div className="desk-cards">{cards.map(widget)}</div>
+      {multi || draft ? (
+        <div className="desk-cards">{cards.map((k, i) => widget(k, i))}</div>
+      ) : (
+        <div className="watchdesk">
+          <div className="watchlist">
+            <div className="toolbar">
+              <b>{tr("自选")}</b>
+              <button onClick={() => go("货币对行情")}>＋ {tr("汇率")}</button>
+              <button onClick={() => go("债券 ETF")}>＋ ETF</button>
+            </div>
+            {keys.map((key) => widget(key, -1, true))}
+          </div>
+          {widget(selected, -1)}
+        </div>
+      )}
       <small className="muted">
         {old
           ? tr("历史快照已关闭实时报价。")
@@ -621,66 +750,54 @@ export function Workbench({
           <span className="muted">{tr("暂无记录")}</span>
         )}
       </div>
-      <Panel
-        title="自选汇率"
-        actions={<button onClick={() => go("货币对行情")}>管理自选</button>}
-      >
-        <div className="watch-grid">
-          {watch.map((p) => {
-            const d = currency(pairName(p), p);
-            const history = d.data;
-            const v = history.at(-1)?.value;
-            const diff =
-              history.length > 1
-                ? (d.change ??
-                  (!history.at(-1)?.source
-                    ? 100 * (v! / history.at(-2)!.value - 1)
-                    : undefined))
-                : undefined;
-            return (
-              <button key={pairName(p)} onClick={() => quote(p)}>
-                <b>{pairName(p)}</b>
-                <strong>{fmt(v, priceDigits(v ?? 1))}</strong>
-                <span
-                  className={
-                    diff == null ? "muted" : diff > 0 ? "spot-up" : "spot-down"
-                  }
-                >
-                  {diff == null ? "—" : signed(diff) + "%"}
-                </span>
-                {d.state !== "reference" && quoteLabel(d)}
-                <small>
-                  {history.at(-1)?.day ?? "无数据"}
-                  {d.change != null ? " · " + tr("较前收盘") : ""}
-                </small>
-              </button>
-            );
-          })}
-        </div>
-        <p>
-          {watch.length
-            ? "实时涨跌幅与 OANDA 前收盘比较，参考价与前一报价日比较。点击货币对查看历史行情。"
-            : "在货币对行情中加星，跟随账号保存。"}
-        </p>
-      </Panel>
-      <Panel title="常用研究">
-        <div className="tools">
-          {[
-            "即期换汇",
-            "期货回测",
-            "收益率曲线",
-            "债券库",
-            "组合风险",
-            "货币基金",
-            "数据源",
-          ].map((k) => (
-            <button key={k} onClick={() => go(k)}>
-              {k === "即期换汇" ? "即期套息" : k}
-              <ArrowRight size={14} />
-            </button>
-          ))}
-        </div>
-      </Panel>
+      {multi && (
+        <Panel
+          title="自选汇率"
+          actions={<button onClick={() => go("货币对行情")}>管理自选</button>}
+        >
+          <div className="watch-grid">
+            {watch.map((p) => {
+              const d = currency(pairName(p), p);
+              const history = d.data;
+              const v = history.at(-1)?.value;
+              const diff =
+                history.length > 1
+                  ? (d.change ??
+                    (!history.at(-1)?.source
+                      ? 100 * (v! / history.at(-2)!.value - 1)
+                      : undefined))
+                  : undefined;
+              return (
+                <button key={pairName(p)} onClick={() => quote(p)}>
+                  <b>{pairName(p)}</b>
+                  <strong>{fmt(v, priceDigits(v ?? 1))}</strong>
+                  <span
+                    className={
+                      diff == null
+                        ? "muted"
+                        : diff > 0
+                          ? "spot-up"
+                          : "spot-down"
+                    }
+                  >
+                    {diff == null ? "—" : signed(diff) + "%"}
+                  </span>
+                  {d.state !== "reference" && quoteLabel(d)}
+                  <small>
+                    {history.at(-1)?.day ?? "无数据"}
+                    {d.change != null ? " · " + tr("较前收盘") : ""}
+                  </small>
+                </button>
+              );
+            })}
+          </div>
+          <p>
+            {watch.length
+              ? "实时涨跌幅与 OANDA 前收盘比较，参考价与前一报价日比较。点击货币对查看历史行情。"
+              : "在货币对行情中加星，跟随账号保存。"}
+          </p>
+        </Panel>
+      )}
     </>
   );
 }

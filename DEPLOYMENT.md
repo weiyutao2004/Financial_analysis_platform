@@ -2,7 +2,7 @@
 
 浏览器访问同一 HTTPS 站点，页面、API 和 WebSocket 都经过同一台反向代理。后端监听 127.0.0.1 的 8765 端口。当前版本在一个进程内维护登录会话、行情流和撮合状态，每个数据库运行一个衡川进程。重启会注销所有会话。个人债券库、研究记录、模拟账本、偏好和快照保存在数据库。
 
-## v0.14.0 从已部署版本升级
+## v0.15.0 从已部署版本升级
 
 如已按本指南部署到 /opt/hengchuan，请先确认数据库备份可用。下列代码前三行以应用所有者身份在已有 main 分支执行，最后一行由有权限的运维用户执行。prepare 会更新虚拟环境和重建前端。不要重新生成密钥或初始化账户。
 
@@ -13,11 +13,29 @@ sh deploy/linux.sh prepare
 sudo systemctl restart hengchuan.service
 ```
 
-新增 scikit-learn 和 LightGBM。Debian 或 Ubuntu 精简镜像若缺少 OpenMP 运行库，请由系统管理员安装 libgomp1。使用其他 Linux 发行版请安装对应的 libgomp 包。准备后可运行 `.venv/bin/python -c "import sklearn, lightgbm"` 检查依赖。仍然只运行一个应用进程，不需要 GPU 或独立消息队列。
+升级保留原数据库。服务启动时额外创建 strategy_grants、strategy_versions、etf_deployments 和 etf_session_decisions 四张表。备份应覆盖这些表。一个数据库只启动一个应用进程，任务队列与账户调度由这个进程负责。更新后请在浏览器强制刷新一次。
+
+### 可选的 Python 策略执行
+
+内置策略、行情、账户和普通研究功能可直接使用。要在网页执行个人代码，在 Linux x86_64 主机以应用所有者身份执行以下步骤。可以在 prepare 之后、重启服务之前安装。
+
+```sh
+cd /opt/hengchuan
+.venv/bin/python -m server.install_runtime
+```
+
+安装器下载 [CPython/WASI 3.14.11](https://github.com/brettcannon/cpython-wasi-build/releases/download/v3.14.11/python-3.14.11-wasi_sdk-24.zip)。若服务器不能访问 GitHub，可将同一 ZIP 离线传入，以文件路径作为最后一个参数。首次解压校验 SHA-256，每次启动子进程再校验 Wasm 文件。出现 `CPython WASI 3.14.11 ready` 表示自检成功。保留 data/cpython-wasi-3.14.11 和可写的 data/cache。不要把 data 暴露为静态目录，限制本机其他用户修改应用、标准库和缓存的权限。服务端临时关闭自编策略可在环境文件中设 `BOND_DISABLE_WASI=1` 并重启。移除变量后再恢复。
+
+1. 管理员在「数据维护 → ETF 数据维护」选择基金并配置每日更新。日线采集和用户每日计划分别启用。
+2. 在「账户与权限 → 策略授权」按人授予 Python、仅观察、自动模拟权限，分别设置 UTC 截止日、每日验证次数及同时运行账户上限。普通用户默认关闭。非公网本地合并账户默认可用。变更授权会取消该用户进行中的代码任务，暂停每日计划。重新授权后需本人手动重新启用。
+3. 先对受邀用户开放，监控 CPU、内存、磁盘与服务日志。管理员页面的运行状态仅检查依赖和文件是否存在，实际安装务必执行自检。缺少运行时，用户仍能保存版本。主服务不会改用本机 Python 直接执行投稿。
+4. 代码在独立子进程的 Wasmtime 中执行。访客仅能读预开放的标准库和平台发来的 JSON。没有网络、数据库、宿主环境或密钥挂载。单次沙箱限制 192 MiB 线性内存、75 秒墙钟时间、CPU 时间、指令预算和输出容量。宿主进程与编译器还需额外资源。此配置共享服务器内核，公网使用时需跟踪 Wasmtime 和 Python 安全更新、限制请求速率并定期做隔离审计。运行环境升级需重新核验固定版本与摘要。
+
+内置模型依赖 scikit-learn 和 LightGBM。Debian 或 Ubuntu 精简镜像若缺少 OpenMP 运行库，请由系统管理员安装 libgomp1。使用其他 Linux 发行版请安装对应的 libgomp 包。准备后可运行 `.venv/bin/python -c "import sklearn, lightgbm"` 检查依赖。仍然只运行一个应用进程，不需要 GPU 或独立消息队列。
 
 启动会在原数据库自动创建版本来源、长期研究档案、研究令牌、实验与 ETF 模拟账户表。保留原账户、行情和回测。重启后在个人工作区检查「策略研究 → 数据与因子」。若还没有日线，请管理员在「ETF 数据维护」选择至少两个品种并执行一次。长期档案需另行按品种导入，普通实验不依赖它。见 [策略研究指南](ETF_LAB.md) 和 [ETF 维护与 CSV 补录](BOND_ETF.md)。
 
-对外研究 API 需要反向代理转发 Authorization 头，避免在日志中记录该请求头。个人令牌仅用于读取公共研究数据。实验和模拟账本随数据库备份，预留足够空间。自动数据维护只更新行情，ETF 模拟账户需手动同步。
+对外研究 API 需要反向代理转发 Authorization 头，避免在日志中记录该请求头。个人令牌仅用于读取公共研究数据。实验和模拟账本随数据库备份，预留足够空间。未启用每日计划的账户需要手动同步日线。
 
 ## 1. 准备环境
 

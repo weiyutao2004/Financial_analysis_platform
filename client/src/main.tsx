@@ -1,16 +1,8 @@
 import { type ReactNode, Activity, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  ArrowLeftRight,
-  ChartNoAxesCombined,
   ChevronDown,
   Database,
-  LayoutDashboard,
-  FlaskConical,
-  Bot,
-  Wallet,
-  Settings2,
-  ShieldCheck,
   RefreshCw,
   X,
   CalendarDays,
@@ -23,7 +15,7 @@ import { Credit } from "./Credit";
 import { Workbench, FxMarket, dollarEuro, yuanDollar } from "./FxMarket";
 import { type Pair, codes, pairName } from "./cross";
 import { api, time, type Market, type Book, type Instrument } from "./common";
-import { Overview, Curves, Sources } from "./Markets";
+import { Overview, Curves, Sources, EtfSources } from "./Markets";
 import { Library, Pricing, Portfolio, instrument } from "./Bonds";
 import { Spot } from "./Spot";
 import { Carry } from "./Carry";
@@ -45,84 +37,18 @@ import { Trading } from "./Trading";
 import { Gate, type Session, type Update } from "./Account";
 import { Admin } from "./Admin";
 import { tr } from "./i18n";
-const following = [
-  "研究工作台",
-  "离岸行情",
-  "货币对行情",
-  "市场概览",
-  "数据源",
-];
+import { Navigation } from "./Navigation";
+import { navigation, readRoute } from "./routes";
+import { AccountsDesk } from "./AccountsDesk";
+import {
+  Studio,
+  Permissions,
+  costsOf,
+  type PaperEntry,
+  type Project,
+} from "./Studio";
+import "./terminal.css";
 const replays = ["历史模拟", "分钟回放", "人机对战", "交易复盘"];
-const personal = [
-  ["我的首页", LayoutDashboard, ["研究工作台"]],
-  [
-    "市场行情",
-    ChartNoAxesCombined,
-    [
-      "货币对行情",
-      "离岸行情",
-      "市场概览",
-      "收益率曲线",
-      "信用债",
-      "债券 ETF",
-      "行情 K 线",
-      "货币基金",
-      "基准利率",
-    ],
-  ],
-  [
-    "分析工具",
-    ArrowLeftRight,
-    [
-      "即期换汇",
-      "外汇套息",
-      "期货回测",
-      "债券库",
-      "单券定价",
-      "组合风险",
-      "ETF 研究",
-      "ETF 回测",
-    ],
-  ],
-  ["决策助手", Bot, ["研究助手", "历史决策"]],
-  [
-    "模拟交易",
-    Wallet,
-    [
-      "盘中模拟",
-      "历史模拟",
-      "分钟回放",
-      "人机对战",
-      "交易复盘",
-      "个人模拟盘",
-      "ETF 模拟盘",
-    ],
-  ],
-  ["数据中心", Database, ["数据源"]],
-  ["我的模型", Settings2, ["模型设置"]],
-  ["策略研究", FlaskConical, labPages],
-] as const;
-const administration = [
-  "管理后台",
-  ShieldCheck,
-  [
-    "公共数据维护",
-    "行情接入",
-    "历史行情管理",
-    "自动维护",
-    "ETF 数据维护",
-    "账户管理",
-    "邀请码管理",
-  ],
-] as const;
-const labels: Record<string, string> = {
-  外汇套息: "远期情景",
-  即期换汇: "即期套息",
-  "行情 K 线": "利率 K 线",
-  离岸行情: "离岸 K 线",
-  研究工作台: "概览",
-  市场概览: "利率市场",
-};
 function initialWatch(watch?: string[] | null) {
   if (watch)
     return watch.flatMap((x) => {
@@ -150,27 +76,21 @@ function App({
   tools: ReactNode;
 }) {
   const manager = user.role !== "user";
-  const nav =
-    user.role === "admin"
-      ? [administration, personal[5]]
-      : manager
-        ? [...personal, administration]
-        : [...personal];
-  const pages = nav.flatMap((n) => [...n[2]]);
-
+  const list = navigation(user.role);
+  const pages: string[] = list.map((r) => r.page);
+  const following: string[] = list
+    .filter((r) => r.prefix === "market" && r.page !== "数据源")
+    .map((r) => r.page);
+  const [targetEtf, findEtf] = useState<{ code: string }>();
+  const [account, pickAccount] = useState<PaperEntry>();
+  const [project, openProject] = useState<Project>();
   const [fund, choose] = useState("");
   const [charts, setCharts] = useState({ bonds: "", futures: "" });
   const [spotPage, showSpotPage] = useState(0);
   const [session, update] = useState(empty);
-  const [active, setActive] = useState<string>(() => {
-    try {
-      const saved = sessionStorage.getItem(user.session + "-training-view");
-      if (user.role !== "admin" && saved && replays.includes(saved))
-        return saved;
-    } catch {}
-    return nav[0][2][0];
-  });
-  const [history, visit] = useState<string[]>([]);
+  const [active, setActive] = useState<string>(() => readRoute(list).page);
+  const current = list.find((r) => r.page === active)!;
+  const [history, visit] = useState<string[]>([active]);
   const [watch, setWatch] = useState<Pair[]>(() =>
     initialWatch(user.prefs.watch),
   );
@@ -182,7 +102,6 @@ function App({
   const [entry, launch] = useState<{ pair?: Pair; fund?: string; key: number }>(
     { key: 0 },
   );
-  const group = nav.findIndex((n) => n[2].some((p) => p === active));
   const toggle = (p: Pair) => {
     const active = watch.some((v) => pairName(v) === pairName(p));
     const next = active
@@ -244,14 +163,25 @@ function App({
       return () => clearTimeout(t);
     }
   }, [status]);
-  const go = (page: string) => {
-    try {
-      if (replays.includes(page))
-        sessionStorage.setItem(user.session + "-training-view", page);
-      else sessionStorage.removeItem(user.session + "-training-view");
-    } catch {}
-    if (replays.includes(active) && !market && !replays.includes(page) && !busy)
-      void load();
+  useEffect(() => {
+    const change = () => go(readRoute(list).page, true);
+    window.addEventListener("hashchange", change);
+    return () => window.removeEventListener("hashchange", change);
+  });
+  useEffect(() => {
+    document.title = tr(current.label) + " · " + tr("衡川研究");
+    if (location.hash !== current.path)
+      window.history.replaceState(null, "", current.path);
+    if (!replays.includes(active) && !selected && !busy) void load();
+  }, [active]);
+  const go = (page: string, back = false) => {
+    const next = list.find((r) => r.page === page);
+    if (!next) return;
+    if (page !== active && (active === "盘中模拟" || active === "个人模拟盘"))
+      pickAccount((old) => (old?.page === active ? undefined : old));
+
+    if (!back && next.path !== location.hash)
+      window.history.pushState(null, "", next.path);
     if (page === "离岸行情" && charts.futures.startsWith("SGX-"))
       setCharts({ ...charts, futures: "" });
     setActive(page);
@@ -278,6 +208,7 @@ function App({
     }
   }
   const research = (params: Launch) => {
+    if (market && selected?.id !== market.id) setMarket(market);
     openStudy({ ...params, id: (study?.id ?? 0) + 1, snapshot: market!.id });
     go("研究助手");
   };
@@ -286,6 +217,7 @@ function App({
     setCharts({ ...charts, [t.startsWith("SGX-") ? "futures" : "bonds"]: t });
   };
   const open = (p: Pair) => {
+    if (market && selected?.id !== market.id) setMarket(market);
     launch({ pair: p, key: entry.key + 1 });
     go("即期换汇");
   };
@@ -295,7 +227,12 @@ function App({
   };
   const desk = { go, fund, choose, session, update };
   const recent = history
-    .filter((k) => !["研究工作台", "市场概览"].includes(k))
+    .filter((k) =>
+      list.some(
+        (r) =>
+          r.page === k && ["quick", "research", "agent"].includes(r.prefix),
+      ),
+    )
     .slice(0, 4);
   const problem =
     !market?.quality &&
@@ -324,125 +261,107 @@ function App({
             (r) => r.state === "缓存" || r.state === "已过期",
           ),
       );
-  const adminPage = nav[group][0] === "管理后台";
+  const adminPage = current.prefix === "admin";
+  const studio = active === "代码策略";
+  const index = active === "账户总览";
+  const standalone = studio || index || active === "模型设置";
   const etf = etfPages.includes(active);
   const lab = labPages.includes(active),
-    paper = active === "ETF 模拟盘";
+    paper = active === "ETF 模拟盘" || active === "ETF 回放";
   const live = active === "盘中模拟";
   const training = replays.includes(active);
   const newer = !!(market && latest && latest.id > market.id);
   const old = market && (newer || market.id !== market.versions[0].id);
   const props = { book, save, edit, notify };
   return (
-    <div className="workspace">
-      <div className="mast">
-        <div className="mast-inner">
-          <div className="brand">
-            <img src="/logo.svg" alt="" />
-            {tr("衡川研究")}
-          </div>
-          <nav aria-label="市场导航">
-            {nav.map(([title, Icon, items], i) => (
+    <div className="workspace terminal">
+      <Navigation
+        {...{ tools, user, go, quote, history, current, list }}
+        etf={(code) => {
+          findEtf({ code });
+          go("债券 ETF");
+        }}
+      >
+        {adminPage || training || lab || paper || standalone ? null : live ? (
+          <span className="muted">OANDA Practice · 独立行情</span>
+        ) : (
+          <div className="tools snapshot-tools">
+            {follows && (
               <button
-                key={title}
-                aria-pressed={i === group}
-                onClick={() =>
-                  go(
-                    i === group
-                      ? items[0]
-                      : (history.find((x) => items.some((k) => k === x)) ??
-                          items[0]),
-                  )
-                }
+                onClick={() => {
+                  if (market && latest && latest.id !== selected?.id)
+                    setMarket(market);
+                  go("数据源");
+                }}
               >
-                <Icon size={17} />
-                {tr(title)}
+                数据来源
               </button>
-            ))}
-          </nav>
-          <span className="connection">
-            {tr(
-              training
-                ? "历史模拟"
-                : live
-                  ? "盘中服务"
-                  : failed
-                    ? "连接异常"
-                    : market
-                      ? "快照已加载"
-                      : "等待数据",
             )}
-            　·　v0.14.0
-          </span>
-        </div>
-      </div>
-      <main>
-        <div className="top-line">
-          <b>{tr(nav[group][0])}</b>
-          {tools}
-        </div>
-        <header>
-          <div className="subnav" role="group" aria-label="研究页面">
-            {nav[group][2].map((title) => (
-              <button
-                key={title}
-                aria-pressed={title === active}
-                onClick={() => go(title)}
-              >
-                {tr(labels[title] ?? title)}
-              </button>
-            ))}
+            {market && (
+              <label className="picker">
+                <CalendarDays size={16} />
+                <select
+                  disabled={busy}
+                  aria-label={etf ? "利率快照" : "行情快照"}
+                  value={market.id}
+                  onChange={(e) => load(e.target.value)}
+                >
+                  {(newer ? latest!.versions : market.versions).map((v, i) => (
+                    <option value={v.id} key={v.id}>
+                      {etf
+                        ? "利率快照 #" + v.id
+                        : i === 0
+                          ? "最新快照"
+                          : "历史 #" + v.id}
+                      　{time(v.asof)}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown size={14} />
+              </label>
+            )}
+            <button disabled={busy} className="primary" onClick={() => load()}>
+              <RefreshCw className={busy ? "spin" : ""} size={15} />
+              {tr(busy ? "同步中" : etf ? "读取利率快照" : "读取最新快照")}
+            </button>
           </div>
-          {adminPage || training || lab || paper ? null : live ? (
-            <span className="muted">OANDA Practice · 独立行情</span>
-          ) : (
-            <div className="tools">
-              {market && (
-                <label className="picker">
-                  <CalendarDays size={16} />
-                  <select
-                    disabled={busy}
-                    aria-label={etf ? "利率快照" : "行情快照"}
-                    value={market.id}
-                    onChange={(e) => load(e.target.value)}
-                  >
-                    {(newer ? latest!.versions : market.versions).map(
-                      (v, i) => (
-                        <option value={v.id} key={v.id}>
-                          {etf
-                            ? "利率快照 #" + v.id
-                            : i === 0
-                              ? "最新快照"
-                              : "历史 #" + v.id}
-                          　{time(v.asof)}
-                        </option>
-                      ),
-                    )}
-                  </select>
-                  <ChevronDown size={14} />
-                </label>
-              )}
-              <button
-                disabled={busy}
-                className="primary"
-                onClick={() => load(undefined, manager && !etf)}
-              >
-                <RefreshCw className={busy ? "spin" : ""} size={15} />
-                {tr(
-                  busy
-                    ? "同步中"
-                    : etf
-                      ? "读取利率快照"
-                      : manager
-                        ? "刷新数据"
-                        : "读取最新快照",
-                )}
-              </button>
-            </div>
-          )}
-        </header>
+        )}
+      </Navigation>
+      <main>
         <div className="content">
-          {adminPage && active !== "ETF 数据维护" && (
+          {active === "策略授权" && <Permissions />}
+          {index && (
+            <AccountsDesk
+              open={(page, id) => {
+                pickAccount({ page, id });
+                go(page);
+              }}
+            />
+          )}
+          {active === "模型设置" && <ModelSettings go={go} />}
+          {history.includes("代码策略") && (
+            <Activity mode={studio ? "visible" : "hidden"}>
+              <Studio
+                project={project}
+                go={go}
+                explain={(text) => {
+                  if (market) research({ topic: "bonds", pair, text });
+                  else notify("请先读取利率快照");
+                }}
+                deploy={(version, symbols, costs) => {
+                  pickAccount({
+                    page: "ETF 模拟盘",
+                    id: 0,
+                    version,
+                    symbols,
+                    costs,
+                  });
+                  go("ETF 模拟盘");
+                }}
+              />
+            </Activity>
+          )}
+          {adminPage && !["ETF 数据维护", "策略授权"].includes(active) && (
             <Admin
               key={active}
               page={active}
@@ -455,21 +374,56 @@ function App({
           {active === "ETF 数据维护" && <EtfAdmin />}
           {(lab || history.some((v) => labPages.includes(v))) && (
             <Activity mode={lab ? "visible" : "hidden"}>
-              <ResearchLab page={active} go={go} />
+              <ResearchLab
+                page={active}
+                go={go}
+                template={(config) => {
+                  openProject({ config });
+                  go("代码策略");
+                }}
+                deploy={({ id, config }) => {
+                  pickAccount({
+                    page: "ETF 模拟盘",
+                    id: 0,
+                    model: id,
+                    symbols: [config.symbol, config.benchmark],
+                    costs: costsOf(config),
+                  });
+                  go("ETF 模拟盘");
+                }}
+              />
             </Activity>
           )}
-          {(paper || history.includes("ETF 模拟盘")) && (
-            <Activity mode={paper ? "visible" : "hidden"}>
-              <EtfPaper />
-            </Activity>
+          {paper && (
+            <EtfPaper
+              mode={active === "ETF 回放" ? "replay" : "daily"}
+              initial={account?.page === active ? account : undefined}
+              key={active}
+              remember={(id) =>
+                pickAccount((old) => ({
+                  ...(!old?.id || old?.id === id ? old : {}),
+                  id,
+                  page: active,
+                }))
+              }
+              project={(id) => {
+                openProject({ id });
+                go("代码策略");
+              }}
+            />
           )}
           {(etf || history.some((v) => etfPages.includes(v))) && (
             <Activity mode={etf ? "visible" : "hidden"}>
               <EtfDesk
+                target={targetEtf}
+                project={(symbol, benchmark) => {
+                  openProject({ symbol, benchmark });
+                  go("代码策略");
+                }}
                 m={market}
                 user={user}
                 persist={persist}
-                page={active}
+                page={etf ? active : history.find((k) => etfPages.includes(k))!}
                 go={go}
               />
             </Activity>
@@ -488,27 +442,37 @@ function App({
           )}
           {live && (
             <div className="stack">
-              <LiveDesk />
+              <LiveDesk
+                initial={account?.page === active ? account.id : undefined}
+              />
             </div>
           )}
-          {failed && (
+          {follows && failed && (
             <p className="warning">
               {tr("自动检查快照失败，保留当前数据，稍后重试。")}
             </p>
           )}
-          {newer && !lab && !paper && !training && !live && !adminPage && (
-            <button className="strategy-info" onClick={() => load()}>
-              {tr("行情已更新，当前研究仍使用快照")} #{market!.id} ·{" "}
-              {tr("读取最新快照")} #{latest!.id}
-            </button>
-          )}
-          {!training &&
+          {!standalone &&
+            newer &&
+            !lab &&
+            !paper &&
+            !training &&
+            !live &&
+            !adminPage && (
+              <button className="strategy-info" onClick={() => load()}>
+                {tr("行情已更新，当前研究仍使用快照")} #{market!.id} ·{" "}
+                {tr("读取最新快照")} #{latest!.id}
+              </button>
+            )}
+          {!standalone &&
+            !training &&
             !etf &&
             !lab &&
             !paper &&
             !live &&
             !adminPage &&
             market &&
+            active !== "数据源" &&
             (problem || old || market.checks.some((c) => !c.ok) || stale) && (
               <button className="warning" onClick={() => go("数据源")}>
                 {old ? "正在查看历史行情快照，持仓仍为当前版本。 " : ""}
@@ -518,6 +482,7 @@ function App({
               </button>
             )}
           {market &&
+            !standalone &&
             !etf &&
             !lab &&
             !paper &&
@@ -539,7 +504,13 @@ function App({
                 if (
                   etfPages.includes(page) ||
                   labPages.includes(page) ||
-                  page === "ETF 模拟盘" ||
+                  [
+                    "ETF 模拟盘",
+                    "ETF 回放",
+                    "账户总览",
+                    "代码策略",
+                    "模型设置",
+                  ].includes(page) ||
                   page === "盘中模拟" ||
                   replays.includes(page) ||
                   (page !== active && !history.includes(page))
@@ -568,23 +539,54 @@ function App({
                             go("信用债");
                           }}
                           recent={recent}
+                          findEtf={(code) => {
+                            findEtf({ code });
+                            go("债券 ETF");
+                          }}
                         />
                       )}
                       {page === "研究助手" && (
-                        <Advisor
-                          key={study?.id}
-                          m={market}
-                          go={go}
-                          initial={
-                            study?.snapshot === market.id
-                              ? study
-                              : { pair, topic: "market" }
-                          }
-                        />
+                        <>
+                          <div className="tools">
+                            {study && (
+                              <button
+                                onClick={() =>
+                                  go(
+                                    study.text
+                                      ? "代码策略"
+                                      : study.topic === "spot"
+                                        ? "即期换汇"
+                                        : study.topic === "bonds"
+                                          ? "信用债"
+                                          : "货币对行情",
+                                  )
+                                }
+                              >
+                                ← 返回引用页面
+                              </button>
+                            )}
+                            <span className="muted">
+                              选择引用范围，核对证据后再发送。智能体无下单权限。
+                            </span>
+                          </div>
+                          <Advisor
+                            key={study?.id}
+                            m={market}
+                            go={go}
+                            initial={
+                              study?.snapshot === market.id
+                                ? study
+                                : { pair, topic: "market" }
+                            }
+                          />
+                        </>
                       )}
-                      {page === "模型设置" && <ModelSettings go={go} />}
+
                       {(page === "个人模拟盘" || page === "历史决策") && (
                         <Trading
+                          accountId={
+                            account?.page === page ? account.id : undefined
+                          }
                           latest={() => load()}
                           m={market}
                           go={go}
@@ -700,13 +702,33 @@ function App({
                           showContract={showChart}
                         />
                       )}
-                      {page === "数据源" && <Sources m={market} />}
+                      {page === "数据源" && (
+                        <>
+                          <EtfSources
+                            admin={user.role === "admin"}
+                            open={(code) => {
+                              if (user.role === "admin") go("ETF 数据维护");
+                              else {
+                                findEtf({ code });
+                                go("债券 ETF");
+                              }
+                            }}
+                          />
+                          <Sources m={market} />
+                        </>
+                      )}
                     </div>
                   </Activity>
                 );
               })}
             </div>
-          ) : lab || paper || etf || live || adminPage || training ? null : (
+          ) : standalone ||
+            lab ||
+            paper ||
+            etf ||
+            live ||
+            adminPage ||
+            training ? null : (
             <div className="empty">
               <Database size={32} />
               <h2>{busy ? "正在读取行情…" : "尚无行情快照"}</h2>

@@ -132,11 +132,11 @@ def late(stamp, d):
     )
 
 
-def simulate(a, cmd, uid):
+def simulate(a, cmd, uid, *, prepared=None):
     cfg = Open.model_validate(a["config"])
     daily = cfg.mode == "daily"
     if daily:
-        cfg = fresh(cfg)
+        cfg = prepared[0] if prepared else fresh(cfg)
     book = Ledger(cfg, cfg.versions)
     vars(book).update(a["ledger"])
     if cmd.op == "cancel":
@@ -152,7 +152,7 @@ def simulate(a, cmd, uid):
         a["signals"][-1]["state"] = "cancelled"
         book.pending = None
     else:
-        data, days, curves = etf.inputs(cfg)
+        data, days, curves = prepared[1] if prepared else etf.inputs(cfg)
         if not daily:
             days = a["calendar"]
         d = a["day"]
@@ -179,6 +179,8 @@ def simulate(a, cmd, uid):
                     a["hold"] = f"{invalid} {t} 行情缺失或事件待核"
                     break
                 pending = a["signals"][-1] if book.pending else None
+                if pending and pending.get("locked") and pending.get("executeOn") != t:
+                    raise ValueError("锁定日期与交易日不一致，请核对缺失行情")
                 if pending and daily and late(pending["at"], t):
                     pending["state"] = "expired"
                     book.pending = None
@@ -297,6 +299,7 @@ def listing(request: Request):
             {
                 "id": r.id,
                 "name": r.payload["config"]["name"],
+                "mode": r.payload["config"]["mode"],
                 "day": r.payload["day"],
                 "nav": r.payload["ledger"]["nav"],
             }
@@ -336,8 +339,12 @@ def detail(ident: int, request: Request):
 
 @router.post("/{ident}")
 def action(ident: int, body: Action, request: Request):
+    from . import automation
+
     uid = request.state.user
     row = find(uid, ident)
+    with store.engine.connect() as db:
+        automation.guard_manual(db, uid, ident, row.payload, body.op)
     if row.revision != body.revision:
         raise HTTPException(409, "账户已变更，请刷新")
     try:

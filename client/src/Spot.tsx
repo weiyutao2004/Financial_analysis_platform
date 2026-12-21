@@ -452,8 +452,6 @@ function Results({
     <>
       <Metrics
         items={[
-          ["完整窗口 / 候选买入日", s.count + " / " + s.total],
-          [loan ? "融资后盈利比例" : "跑赢原币留存", pct(s.winRate)],
           [
             "平均差额 · " + a,
             <span className={tone(s.mean)}>{num(s.mean)}</span>,
@@ -462,6 +460,8 @@ function Results({
             "差额中位数 · " + a,
             <span className={tone(s.median)}>{num(s.median)}</span>,
           ],
+          [loan ? "融资后盈利比例" : "跑赢原币留存", pct(s.winRate)],
+          ["完整窗口 / 候选买入日", s.count + " / " + s.total],
         ]}
       />
       <Panel
@@ -1029,17 +1029,6 @@ export function Spot({
       <div className="trading-layout">
         <div className="stack">
           <Panel title="头寸设置">
-            <div className="tabs money-tabs">
-              {["own", "loan"].map((v, i) => (
-                <button
-                  key={v}
-                  className={cfg.funding === v ? "selected" : ""}
-                  onClick={() => set({ ...cfg, funding: v })}
-                >
-                  {i ? "借入资金" : "自有资金"}
-                </button>
-              ))}
-            </div>
             <PairPicker pair={pair} loan={loan} change={reverse} />
             <div className="fields spot-fields">
               <Field
@@ -1047,19 +1036,6 @@ export function Spot({
                 value={cfg.principal}
                 onChange={(n) => set({ ...cfg, principal: n })}
               />
-              <Field
-                title="投入比例（%）"
-                value={cfg.allocation}
-                min={0.01}
-                max={100}
-                onChange={(n) => set({ ...cfg, allocation: n })}
-              />
-              <div className="spot-full">
-                实际{loan ? "借入" : "投入"}　
-                <b>
-                  {fmt((cfg.principal * cfg.allocation) / 100)} {a}
-                </b>
-              </div>
               {loan ? (
                 <Field
                   title={a + " 借款年率（%）"}
@@ -1078,15 +1054,6 @@ export function Spot({
                 max={3650}
                 onChange={term}
               />
-              <Select
-                title="遍历买入日"
-                value={cfg.interval}
-                set={(v) => set({ ...cfg, interval: v })}
-              >
-                <option value="daily">每日</option>
-                <option value="weekly">每周首个报价日</option>
-                <option value="monthly">每月首个报价日</option>
-              </Select>
               <div className="spot-full tabs">
                 {periods.map((n) => (
                   <button
@@ -1098,61 +1065,113 @@ export function Spot({
                   </button>
                 ))}
               </div>
-              <label>
-                买入起日
-                <input
-                  type="date"
-                  value={cfg.start}
-                  onChange={(e) => set({ ...cfg, start: e.target.value })}
-                />
-              </label>
-              <label>
-                买入止日
-                <input
-                  type="date"
-                  value={cfg.end}
-                  onChange={(e) => set({ ...cfg, end: e.target.value })}
-                />
-              </label>
-              <Select
-                title="即期报价来源"
-                value={source}
-                set={(s) => set({ ...cfg, source: s })}
-              >
-                <option value="h10">美联储 H.10</option>
-                {a === "CNY" && b === "USD" && (
-                  <option value="boc">中国银行</option>
-                )}
-                {quotes?.text && (
-                  <option value="csv">CSV · {quotes.name}</option>
-                )}
-              </Select>
-              <Select
-                title="到期休市"
-                value={cfg.roll}
-                set={(s) => set({ ...cfg, roll: s })}
-              >
-                <option value="next">顺延</option>
-                <option value="skip">跳过</option>
-              </Select>
-              {bank ? (
-                <label>
-                  银行买卖点差
-                  <input disabled value="报价已含点差" />
-                </label>
-              ) : (
-                <Field
-                  title="单边点差（bp）"
-                  value={cfg.spread}
-                  onChange={(n) => set({ ...cfg, spread: n })}
-                />
-              )}
-              <Field
-                title={"每次费用 · " + a}
-                value={cfg.fee}
-                onChange={(n) => set({ ...cfg, fee: n })}
-              />
             </div>
+            <details className="explain assumptions">
+              <summary>
+                更多假设 · {loan ? "借入" : "自有"} {cfg.allocation}% ·{" "}
+                {bank ? "含点差" : cfg.spread + " bp"} · {cfg.fee} {a}
+              </summary>
+              <div className="tabs money-tabs">
+                {["own", "loan"].map((v, i) => (
+                  <button
+                    key={v}
+                    className={cfg.funding === v ? "selected" : ""}
+                    onClick={() => set({ ...cfg, funding: v })}
+                  >
+                    {i ? "借入资金" : "自有资金"}
+                  </button>
+                ))}
+              </div>
+              <div className="fields spot-fields">
+                {" "}
+                <Field
+                  title="投入比例（%）"
+                  value={cfg.allocation}
+                  min={0.01}
+                  max={100}
+                  onChange={(n) => set({ ...cfg, allocation: n })}
+                />
+                <div className="spot-full">
+                  实际{loan ? "借入" : "投入"}　
+                  <b>
+                    {fmt((cfg.principal * cfg.allocation) / 100)} {a}
+                  </b>
+                </div>
+                <Select
+                  title="遍历买入日"
+                  value={cfg.interval}
+                  set={(v) => set({ ...cfg, interval: v })}
+                >
+                  <option value="daily">每日</option>
+                  <option value="weekly">每周首个报价日</option>
+                  <option value="monthly">每月首个报价日</option>
+                </Select>
+                <label>
+                  买入起日
+                  <input
+                    type="date"
+                    value={cfg.start}
+                    onChange={(e) => set({ ...cfg, start: e.target.value })}
+                  />
+                </label>
+                <label>
+                  买入止日
+                  <input
+                    type="date"
+                    value={cfg.end}
+                    onChange={(e) => set({ ...cfg, end: e.target.value })}
+                  />
+                </label>
+                <Select
+                  title="即期报价来源"
+                  value={source}
+                  set={(s) => set({ ...cfg, source: s })}
+                >
+                  <option value="h10">美联储 H.10</option>
+                  {a === "CNY" && b === "USD" && (
+                    <option value="boc">中国银行</option>
+                  )}
+                  {quotes?.text && (
+                    <option value="csv">CSV · {quotes.name}</option>
+                  )}
+                </Select>
+                <Select
+                  title="到期休市"
+                  value={cfg.roll}
+                  set={(s) => set({ ...cfg, roll: s })}
+                >
+                  <option value="next">顺延</option>
+                  <option value="skip">跳过</option>
+                </Select>
+                {bank ? (
+                  <label>
+                    银行买卖点差
+                    <input disabled value="报价已含点差" />
+                  </label>
+                ) : (
+                  <Field
+                    title="单边点差（bp）"
+                    value={cfg.spread}
+                    onChange={(n) => set({ ...cfg, spread: n })}
+                  />
+                )}
+                <Field
+                  title={"每次费用 · " + a}
+                  value={cfg.fee}
+                  onChange={(n) => set({ ...cfg, fee: n })}
+                />
+              </div>
+            </details>
+            <small className="muted">
+              {cfg.start || "最早"} — {cfg.end || "最新"} ·{" "}
+              {cfg.interval === "daily"
+                ? "每日"
+                : cfg.interval === "monthly"
+                  ? "每月"
+                  : "每周"}{" "}
+              · {cfg.roll === "next" ? "休市顺延" : "休市跳过"} ·{" "}
+              {bank ? "中行" : source === "csv" ? "CSV" : "H.10"}
+            </small>
             <details className="explain">
               <summary>导入报价、基金与计算口径</summary>
               <div className="spot-files">

@@ -30,6 +30,7 @@ from . import (
     accounts,
     archive,
     arena,
+    automation,
     backtest,
     etf,
     etf_paper,
@@ -41,6 +42,7 @@ from . import (
     research_api,
     spot,
     store,
+    studio,
     training,
 )
 from .admin import refresh_lock
@@ -83,12 +85,15 @@ async def lifespan(app):
     app.state.etf.start()
     app.state.experiments = research_api.Worker()
     app.state.experiments.start()
+    app.state.studio = studio.Worker()
+    app.state.studio.start()
     sweep = asyncio.create_task(expire_sessions())
     try:
         yield
     finally:
         sweep.cancel()
         await asyncio.gather(sweep, return_exceptions=True)
+        await app.state.studio.stop()
         await app.state.experiments.stop()
         await app.state.etf.stop()
         await app.state.dashboard.stop()
@@ -189,7 +194,14 @@ def authorize(request):
         cfg = users[user]
         if (
             admin
-            or path.startswith(("/api/research/v1/", "/api/etf-paper"))
+            or path.startswith(
+                (
+                    "/api/research/v1/",
+                    "/api/etf-paper",
+                    "/api/studio",
+                    "/api/automation",
+                )
+            )
             or path in ("/api/close-account", "/api/resume")
             or path in ("/api/preferences", "/api/password", "/api/logout")
             or (
@@ -263,6 +275,8 @@ app.include_router(etf.router)
 app.include_router(research_api.router)
 app.include_router(research_api.admin)
 app.include_router(etf_paper.router)
+app.include_router(studio.router)
+app.include_router(automation.router)
 
 
 def quotation(fn, *args):

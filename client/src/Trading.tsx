@@ -1034,6 +1034,7 @@ function Dashboard({
 }
 
 export function Trading({
+  accountId,
   latest,
   m,
   go,
@@ -1042,6 +1043,7 @@ export function Trading({
 }: {
   m: Market;
   go: (s: string) => void;
+  accountId?: number;
   latest: () => void;
   paper: boolean;
   initial: Pair;
@@ -1089,7 +1091,7 @@ export function Trading({
         }
       }
       const row = valid.find((v) => v.id === preferred) ?? valid[0];
-      if (row) {
+      if (row && id !== -1) {
         const fresh = await api<Account>("lab/accounts/" + row.id);
         if (token === epoch.current) show(fresh);
       } else create(true);
@@ -1100,7 +1102,7 @@ export function Trading({
     }
   }
   useEffect(() => {
-    void reload();
+    void reload(accountId);
     return () => {
       running.current = false;
       epoch.current++;

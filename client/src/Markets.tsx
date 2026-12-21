@@ -1,3 +1,4 @@
+import { Grid, useGet, type Directory } from "./EtfShared";
 import { BenchmarkTable } from "./Benchmarks";
 import { CreditSources } from "./Credit";
 import { tr } from "./i18n";
@@ -736,5 +737,63 @@ export function Sources({ m }: { m: Market }) {
         </div>
       </details>
     </>
+  );
+}
+
+// ETF versions and the interest-rate snapshot have distinct publication clocks.
+export function EtfSources({
+  admin,
+  open,
+}: {
+  admin: boolean;
+  open: (c: string) => void;
+}) {
+  const { value, error } = useGet<Directory>(admin ? "admin/etf" : "etf");
+  if (!value) return error ? <p className="warning">{error}</p> : null;
+  const headers = [
+    "代码",
+    "名称",
+    "分类",
+    "版本",
+    "起始日",
+    "最近观测",
+    "条数",
+    "来源",
+    "待核",
+    "状态",
+  ];
+  const rows = Object.entries(value.quotes).map(([c, q]) => [
+    c,
+    value.catalog[c]?.name,
+    value.catalog[c]?.group,
+    q.version,
+    q.first,
+    q.last,
+    q.count,
+    q.source,
+    q.flags,
+    value.errors[c] || "—",
+  ]);
+  return (
+    <div className="et">
+      <details className="panel">
+        <summary>
+          债券 ETF · {rows.length}　{tr("独立日线版本")}
+        </summary>
+        <div className="et-row">
+          <button onClick={() => download("ETF-sources", [headers, ...rows])}>
+            导出来源清单
+          </button>
+          <small>{value.last}</small>
+        </div>
+        <Grid
+          headers={headers}
+          rows={rows.map(([c, ...rest]) => [
+            <button onClick={() => open(String(c))}>{c}</button>,
+            ...rest,
+          ])}
+        />
+      </details>
+    </div>
   );
 }

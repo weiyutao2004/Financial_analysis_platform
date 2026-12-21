@@ -186,7 +186,7 @@ const states: Record<string, string> = {
 };
 const running = (s: string) =>
   ["queued", "training", "locked", "testing"].includes(s);
-const defaults = (obj: Data) => {
+export const defaults = (obj: Data) => {
   const all = Object.keys(obj.quotes);
   const symbol = all.includes("511090") ? "511090" : all[0],
     benchmark =
@@ -225,7 +225,7 @@ export function Numbers({
     </div>
   );
 }
-function periods(obj: Data, s: string, b: string, portion = 0.55) {
+export function periods(obj: Data, s: string, b: string, portion = 0.55) {
   const q = obj.quotes,
     lo = [q[s].first, q[b].first].sort()[1],
     hi = [q[s].last, q[b].last].sort()[0];
@@ -307,13 +307,19 @@ export function Trades({ rows }: { rows: Order[] }) {
     />
   );
 }
+type Launchers = {
+  deploy: (job: Job) => void;
+  template: (cfg: Config) => void;
+};
 export function ResearchLab({
+  deploy,
+  template,
   page,
   go,
 }: {
   page: string;
   go: (p: string) => void;
-}) {
+} & Launchers) {
   const [rev, refresh] = useState(0);
   const obj = useGet<Data>(base + "datasets", rev),
     list = useGet<Factor[]>(base + "factors");
@@ -328,6 +334,8 @@ export function ResearchLab({
   if (page === labPages[2])
     return (
       <History
+        deploy={deploy}
+        template={template}
         selected={selected}
         select={select}
         load={(p) => {
@@ -874,6 +882,8 @@ function Train({
   );
 }
 function History({
+  deploy,
+  template,
   selected,
   select,
   load,
@@ -881,7 +891,7 @@ function History({
   selected: number;
   select: (id: number) => void;
   load: (p: Config) => void;
-}) {
+} & Launchers) {
   const [rev, refresh] = useState(0),
     [error, warn] = useState(""),
     [phase, show] = useState("test");
@@ -970,6 +980,17 @@ function History({
               #{job.id}　{job.config.name}
             </b>
             <button onClick={() => load(job.config)}>复制配置</button>
+            {!job.config.archive && (
+              <button onClick={() => template(job.config)}>
+                生成岭回归模板
+              </button>
+            )}
+            {job.status === "complete" &&
+              !job.report?.test?.strategy.blocked && (
+                <button className="primary" onClick={() => deploy(job)}>
+                  接入 ETF 模拟盘 →
+                </button>
+              )}
             <button onClick={() => saveJson("experiment-" + job.id, job)}>
               下载实验 JSON
             </button>

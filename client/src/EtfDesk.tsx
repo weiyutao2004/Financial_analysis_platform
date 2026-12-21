@@ -1,4 +1,4 @@
-import { Activity, useEffect, useState } from "react";
+import { Activity, useEffect, useState, useRef } from "react";
 import { Star } from "lucide-react";
 import {
   api,
@@ -35,6 +35,8 @@ import { aggregate } from "./bars";
 
 export const etfPages = ["债券 ETF", "ETF 研究", "ETF 回测"];
 type Props = {
+  target?: { code: string };
+  project: (symbol: string, benchmark?: string) => void;
   m?: Market;
   user: Session;
   persist: Update;
@@ -72,6 +74,8 @@ export function EtfDesk(props: Props) {
 function Workspace({
   m,
   user,
+  target,
+  project,
   persist,
   page,
   go,
@@ -86,6 +90,14 @@ function Workspace({
   useEffect(() => {
     if (!visited.includes(page)) visit([...visited, page]);
   }, [page]);
+  const applied = useRef<Props["target"]>(undefined);
+  useEffect(() => {
+    if (target && target !== applied.current) {
+      applied.current = target;
+      pick(target.code);
+      setPeers([]);
+    }
+  }, [target]);
   const selected = [
     code,
     ...peers.filter((c) => c !== code && ready.includes(c)),
@@ -131,6 +143,9 @@ function Workspace({
                 </option>
               ))}
           </select>
+          <button onClick={() => project(code, selected[1])}>
+            新建 Python 策略 →
+          </button>
           {peers.map((c) => (
             <button
               key={c}

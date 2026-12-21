@@ -594,6 +594,9 @@ def lifecycle(body, request, personal):
                             owner=uid, deadline=int(time()) + 7 * 86400
                         )
                     )
+                    from . import studio
+
+                    studio.suspend(db, uid)
                     event(db, "close", actor.uid, uid)
             feed.ledger.freeze(uid)
     return {"ok": True}
@@ -630,7 +633,7 @@ def resume(request: Request):
 
 
 def purge(feed):
-    from . import arena, etf_paper, intraday, research_api, training
+    from . import arena, automation, etf_paper, intraday, research_api, studio, training
 
     p = store.pauses
     with auth_lock, feed.lock, store.engine.begin() as db:
@@ -644,6 +647,10 @@ def purge(feed):
                 db.execute(table.delete().where(table.c.book.in_(owned)))
             for table in (
                 ledgers,
+                studio.grants,
+                studio.versions,
+                automation.deployments,
+                automation.events,
                 etf_paper.books,
                 research_api.jobs,
                 research_api.tokens,
