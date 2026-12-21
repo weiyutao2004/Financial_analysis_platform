@@ -6,6 +6,7 @@ import {
   ChevronDown,
   Database,
   LayoutDashboard,
+  FlaskConical,
   Bot,
   Wallet,
   Settings2,
@@ -16,6 +17,8 @@ import {
 } from "lucide-react";
 import { EtfDesk, etfPages } from "./EtfDesk";
 import { EtfAdmin } from "./EtfAdmin";
+import { ResearchLab, labPages } from "./ResearchLab";
+import { EtfPaper } from "./EtfPaper";
 import { Credit } from "./Credit";
 import { Workbench, FxMarket, dollarEuro, yuanDollar } from "./FxMarket";
 import { type Pair, codes, pairName } from "./cross";
@@ -85,10 +88,19 @@ const personal = [
   [
     "模拟交易",
     Wallet,
-    ["盘中模拟", "历史模拟", "分钟回放", "人机对战", "交易复盘", "个人模拟盘"],
+    [
+      "盘中模拟",
+      "历史模拟",
+      "分钟回放",
+      "人机对战",
+      "交易复盘",
+      "个人模拟盘",
+      "ETF 模拟盘",
+    ],
   ],
   ["数据中心", Database, ["数据源"]],
   ["我的模型", Settings2, ["模型设置"]],
+  ["策略研究", FlaskConical, labPages],
 ] as const;
 const administration = [
   "管理后台",
@@ -314,6 +326,8 @@ function App({
       );
   const adminPage = nav[group][0] === "管理后台";
   const etf = etfPages.includes(active);
+  const lab = labPages.includes(active),
+    paper = active === "ETF 模拟盘";
   const live = active === "盘中模拟";
   const training = replays.includes(active);
   const newer = !!(market && latest && latest.id > market.id);
@@ -358,7 +372,7 @@ function App({
                       ? "快照已加载"
                       : "等待数据",
             )}
-            　·　v0.13.0
+            　·　v0.14.0
           </span>
         </div>
       </div>
@@ -379,7 +393,7 @@ function App({
               </button>
             ))}
           </div>
-          {adminPage || training ? null : live ? (
+          {adminPage || training || lab || paper ? null : live ? (
             <span className="muted">OANDA Practice · 独立行情</span>
           ) : (
             <div className="tools">
@@ -439,6 +453,16 @@ function App({
             />
           )}
           {active === "ETF 数据维护" && <EtfAdmin />}
+          {(lab || history.some((v) => labPages.includes(v))) && (
+            <Activity mode={lab ? "visible" : "hidden"}>
+              <ResearchLab page={active} go={go} />
+            </Activity>
+          )}
+          {(paper || history.includes("ETF 模拟盘")) && (
+            <Activity mode={paper ? "visible" : "hidden"}>
+              <EtfPaper />
+            </Activity>
+          )}
           {(etf || history.some((v) => etfPages.includes(v))) && (
             <Activity mode={etf ? "visible" : "hidden"}>
               <EtfDesk
@@ -472,7 +496,7 @@ function App({
               {tr("自动检查快照失败，保留当前数据，稍后重试。")}
             </p>
           )}
-          {newer && !training && !live && !adminPage && (
+          {newer && !lab && !paper && !training && !live && !adminPage && (
             <button className="strategy-info" onClick={() => load()}>
               {tr("行情已更新，当前研究仍使用快照")} #{market!.id} ·{" "}
               {tr("读取最新快照")} #{latest!.id}
@@ -480,6 +504,8 @@ function App({
           )}
           {!training &&
             !etf &&
+            !lab &&
+            !paper &&
             !live &&
             !adminPage &&
             market &&
@@ -493,6 +519,8 @@ function App({
             )}
           {market &&
             !etf &&
+            !lab &&
+            !paper &&
             !training &&
             !adminPage &&
             !live &&
@@ -510,6 +538,8 @@ function App({
                   (following.includes(page) ? latest : selected) ?? latest!;
                 if (
                   etfPages.includes(page) ||
+                  labPages.includes(page) ||
+                  page === "ETF 模拟盘" ||
                   page === "盘中模拟" ||
                   replays.includes(page) ||
                   (page !== active && !history.includes(page))
@@ -676,7 +706,7 @@ function App({
                 );
               })}
             </div>
-          ) : etf || live || adminPage || training ? null : (
+          ) : lab || paper || etf || live || adminPage || training ? null : (
             <div className="empty">
               <Database size={32} />
               <h2>{busy ? "正在读取行情…" : "尚无行情快照"}</h2>

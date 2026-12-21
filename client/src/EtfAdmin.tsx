@@ -29,6 +29,7 @@ export function EtfAdmin() {
     [code, pick] = useState("511090"),
     [file, upload] = useState<File>(),
     [tick, reload] = useState(0);
+  const [archive, setArchive] = useState("");
   const version = obj?.quotes[code]?.version;
   const detail = useGet<Details>(
     version ? "admin/etf/" + code + "/" + version : "",
@@ -205,6 +206,7 @@ export function EtfAdmin() {
         />
       </Panel>
       <div id="et-audit">
+        {archive && <div className="strategy-info">{archive}</div>}
         <Panel
           title="数据核对与补录"
           actions={
@@ -212,6 +214,35 @@ export function EtfAdmin() {
               <button onClick={() => download("ETF-template", [columns])}>
                 下载 CSV 模板
               </button>
+              {detail.value && (
+                <button
+                  disabled={disabled}
+                  onClick={async () => {
+                    lock(true);
+                    setArchive("");
+                    try {
+                      const r = await api<{ count: number; matched: number }>(
+                        "admin/etf/" + code + "/research-history",
+                        {},
+                      );
+                      setArchive(
+                        code +
+                          " · " +
+                          r.count +
+                          " 条复权档案 · 核对 " +
+                          r.matched +
+                          " 条相邻收益，仅供训练",
+                      );
+                    } catch (e) {
+                      setArchive((e as Error).message);
+                    } finally {
+                      lock(false);
+                    }
+                  }}
+                >
+                  导入长期研究档案
+                </button>
+              )}
               {detail.value && (
                 <BarExport code={code} rows={detail.value.bars} />
               )}

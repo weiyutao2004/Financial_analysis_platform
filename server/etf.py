@@ -7,7 +7,7 @@ import statistics
 import struct
 import zlib
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 
 import httpx
@@ -44,6 +44,15 @@ history = Table(
     Column("id", Integer, primary_key=True),
     Column("code", String, nullable=False, index=True),
     Column("bars", LargeBinary, nullable=False),
+)
+# Old versions predate receipt tracking. Never backdate their ingestion.
+publications = Table(
+    "etf_publications",
+    store.schema,
+    Column("version", Integer, primary_key=True, autoincrement=False),
+    Column("ingested", String, nullable=False),
+    Column("source", String, nullable=False),
+    Column("digest", String, nullable=False),
 )
 logger = logging.getLogger(__name__)
 FEED_ERRORS = (
@@ -100,6 +109,14 @@ def save(obj, changes=None):
             key = db.execute(
                 insert(history).values(code=code, bars=blob)
             ).inserted_primary_key[0]
+            db.execute(
+                insert(publications).values(
+                    version=key,
+                    ingested=datetime.now(UTC).isoformat(),
+                    source=obj["quotes"][code]["source"],
+                    digest=sha256(blob).hexdigest(),
+                )
+            )
             obj["quotes"][code]["version"] = key
         if not db.execute(
             update(state).where(state.c.id == 1).values(payload=obj)

@@ -630,7 +630,7 @@ def resume(request: Request):
 
 
 def purge(feed):
-    from . import arena, intraday, training
+    from . import arena, etf_paper, intraday, research_api, training
 
     p = store.pauses
     with auth_lock, feed.lock, store.engine.begin() as db:
@@ -644,6 +644,9 @@ def purge(feed):
                 db.execute(table.delete().where(table.c.book.in_(owned)))
             for table in (
                 ledgers,
+                etf_paper.books,
+                research_api.jobs,
+                research_api.tokens,
                 store.simulations,
                 store.research_log,
                 training.games,

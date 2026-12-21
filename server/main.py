@@ -32,11 +32,13 @@ from . import (
     arena,
     backtest,
     etf,
+    etf_paper,
     fund_rates,
     home,
     maintenance,
     onshore,
     quality,
+    research_api,
     spot,
     store,
     training,
@@ -79,12 +81,15 @@ async def lifespan(app):
     app.state.maintenance.start()
     app.state.etf = etf.Worker()
     app.state.etf.start()
+    app.state.experiments = research_api.Worker()
+    app.state.experiments.start()
     sweep = asyncio.create_task(expire_sessions())
     try:
         yield
     finally:
         sweep.cancel()
         await asyncio.gather(sweep, return_exceptions=True)
+        await app.state.experiments.stop()
         await app.state.etf.stop()
         await app.state.dashboard.stop()
         await app.state.maintenance.stop()
@@ -150,6 +155,9 @@ def authorize(request):
         return 403, "请求来源无效"
     if path in ("/api/session", "/api/login"):
         return
+    token = research_api.read_auth(request)
+    if token is not None:
+        return None if token is True else token
     item = accounts.identify(request)
     admin = path.startswith("/api/admin/") or path == "/api/refresh"
     if item:
@@ -181,6 +189,7 @@ def authorize(request):
         cfg = users[user]
         if (
             admin
+            or path.startswith(("/api/research/v1/", "/api/etf-paper"))
             or path in ("/api/close-account", "/api/resume")
             or path in ("/api/preferences", "/api/password", "/api/logout")
             or (
@@ -251,6 +260,9 @@ app.include_router(maintenance.router)
 app.include_router(arena.router)
 app.include_router(admin_router)
 app.include_router(etf.router)
+app.include_router(research_api.router)
+app.include_router(research_api.admin)
+app.include_router(etf_paper.router)
 
 
 def quotation(fn, *args):
