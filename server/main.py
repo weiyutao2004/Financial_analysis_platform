@@ -31,6 +31,7 @@ from . import (
     archive,
     arena,
     backtest,
+    etf,
     fund_rates,
     home,
     maintenance,
@@ -76,12 +77,15 @@ async def lifespan(app):
     app.state.dashboard = home.Dashboard(app.state.feed, app.state.maintenance)
     app.state.feed.start()
     app.state.maintenance.start()
+    app.state.etf = etf.Worker()
+    app.state.etf.start()
     sweep = asyncio.create_task(expire_sessions())
     try:
         yield
     finally:
         sweep.cancel()
         await asyncio.gather(sweep, return_exceptions=True)
+        await app.state.etf.stop()
         await app.state.dashboard.stop()
         await app.state.maintenance.stop()
         await app.state.archive.stop()
@@ -246,6 +250,7 @@ app.include_router(archive.router)
 app.include_router(maintenance.router)
 app.include_router(arena.router)
 app.include_router(admin_router)
+app.include_router(etf.router)
 
 
 def quotation(fn, *args):

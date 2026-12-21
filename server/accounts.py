@@ -364,6 +364,8 @@ def change_password(body: Password, request: Request, response: Response):
 
 
 class Preferences(Input):
+    etfs: list[str] = Field(default_factory=list, max_length=200)
+    etfPlan: str = Field("", max_length=8000)
     fxMode: Literal["blend", "history", "oanda"] = "blend"
     language: Literal["system", "zh", "en"] = "system"
     watch: list[str] | None = Field(None, max_length=160)
@@ -373,7 +375,7 @@ class Preferences(Input):
 
 @router.put("/preferences")
 def save_preferences(body: Preferences, request: Request):
-    if any(len(k) > 70 for k in (body.watch or []) + (body.cards or [])):
+    if any(len(k) > 70 for k in (body.watch or []) + (body.cards or []) + body.etfs):
         raise HTTPException(422, "无效偏好")
     with store.engine.begin() as db:
         db.execute(

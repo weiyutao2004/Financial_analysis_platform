@@ -2,6 +2,19 @@
 
 浏览器访问同一 HTTPS 站点，页面、API 和 WebSocket 都经过同一台反向代理。后端监听 127.0.0.1 的 8765 端口。当前版本在一个进程内维护登录会话、行情流和撮合状态，每个数据库运行一个衡川进程。重启会注销所有会话。个人债券库、研究记录、模拟账本、偏好和快照保存在数据库。
 
+## v0.13.0 从已部署版本升级
+
+如已按本指南部署到 /opt/hengchuan，请先确认数据库备份可用。下列代码前三行以应用所有者身份在已有 main 分支执行，最后一行由有权限的运维用户执行。prepare 会更新虚拟环境和重建前端。不要重新生成密钥或初始化账户。
+
+```sh
+cd /opt/hengchuan
+git pull --ff-only origin main
+sh deploy/linux.sh prepare
+sudo systemctl restart hengchuan.service
+```
+
+新增 NumPy、SciPy、statsmodels 及其依赖，首次安装需能访问 Python 和 npm 包源。启动时在现有数据库自动创建两张 ETF 表，保留现有用户与行情快照。定时任务沿用单进程约束。管理员在「ETF 数据维护」单独选择品种并执行一次，建议同时开启自动维护。请为行情版本预留磁盘空间。数据源及可选的 CSV 导入见 [债券 ETF 使用指南](BOND_ETF.md)。
+
 ## 1. 准备环境
 
 以专用的非 root 系统用户在仓库根目录操作。安装 Python 3.12、venv、Node.js 24 和 npm。用服务管理器为命令行和服务注入同一组环境变量。建议使用独立 PostgreSQL 数据库，将 `DATABASE_URL` 设置为 SQLAlchemy 的 `postgresql+psycopg` 连接串。未设置时使用 `data/bonds.db`。

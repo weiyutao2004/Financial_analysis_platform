@@ -6,6 +6,8 @@ import "./workspace.css";
 import { ConfirmClosure } from "./Members";
 
 export type Preferences = {
+  etfs?: string[];
+  etfPlan?: string;
   fxMode?: import("./homeFx").FxMode;
   language?: Language;
   watch?: string[] | null;
@@ -251,7 +253,7 @@ export function Gate({
               {tr(invite ? "返回登录" : "使用邀请码激活")}
             </button>
           )}
-          <small>HENGCHUAN RESEARCH　·　v0.12.1</small>
+          <small>HENGCHUAN RESEARCH　·　v0.13.0</small>
         </form>
       </div>
     );

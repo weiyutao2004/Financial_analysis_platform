@@ -14,6 +14,8 @@ import {
   X,
   CalendarDays,
 } from "lucide-react";
+import { EtfDesk, etfPages } from "./EtfDesk";
+import { EtfAdmin } from "./EtfAdmin";
 import { Credit } from "./Credit";
 import { Workbench, FxMarket, dollarEuro, yuanDollar } from "./FxMarket";
 import { type Pair, codes, pairName } from "./cross";
@@ -59,6 +61,7 @@ const personal = [
       "市场概览",
       "收益率曲线",
       "信用债",
+      "债券 ETF",
       "行情 K 线",
       "货币基金",
       "基准利率",
@@ -67,7 +70,16 @@ const personal = [
   [
     "分析工具",
     ArrowLeftRight,
-    ["即期换汇", "外汇套息", "期货回测", "债券库", "单券定价", "组合风险"],
+    [
+      "即期换汇",
+      "外汇套息",
+      "期货回测",
+      "债券库",
+      "单券定价",
+      "组合风险",
+      "ETF 研究",
+      "ETF 回测",
+    ],
   ],
   ["决策助手", Bot, ["研究助手", "历史决策"]],
   [
@@ -86,6 +98,7 @@ const administration = [
     "行情接入",
     "历史行情管理",
     "自动维护",
+    "ETF 数据维护",
     "账户管理",
     "邀请码管理",
   ],
@@ -300,6 +313,7 @@ function App({
           ),
       );
   const adminPage = nav[group][0] === "管理后台";
+  const etf = etfPages.includes(active);
   const live = active === "盘中模拟";
   const training = replays.includes(active);
   const newer = !!(market && latest && latest.id > market.id);
@@ -344,7 +358,7 @@ function App({
                       ? "快照已加载"
                       : "等待数据",
             )}
-            　·　v0.12.1
+            　·　v0.13.0
           </span>
         </div>
       </div>
@@ -374,15 +388,19 @@ function App({
                   <CalendarDays size={16} />
                   <select
                     disabled={busy}
-                    aria-label="行情快照"
+                    aria-label={etf ? "利率快照" : "行情快照"}
                     value={market.id}
                     onChange={(e) => load(e.target.value)}
                   >
                     {(newer ? latest!.versions : market.versions).map(
                       (v, i) => (
                         <option value={v.id} key={v.id}>
-                          {i === 0 ? "最新快照" : "历史 #" + v.id}　
-                          {time(v.asof)}
+                          {etf
+                            ? "利率快照 #" + v.id
+                            : i === 0
+                              ? "最新快照"
+                              : "历史 #" + v.id}
+                          　{time(v.asof)}
                         </option>
                       ),
                     )}
@@ -393,16 +411,24 @@ function App({
               <button
                 disabled={busy}
                 className="primary"
-                onClick={() => load(undefined, manager)}
+                onClick={() => load(undefined, manager && !etf)}
               >
                 <RefreshCw className={busy ? "spin" : ""} size={15} />
-                {tr(busy ? "同步中" : manager ? "刷新数据" : "读取最新快照")}
+                {tr(
+                  busy
+                    ? "同步中"
+                    : etf
+                      ? "读取利率快照"
+                      : manager
+                        ? "刷新数据"
+                        : "读取最新快照",
+                )}
               </button>
             </div>
           )}
         </header>
         <div className="content">
-          {adminPage && (
+          {adminPage && active !== "ETF 数据维护" && (
             <Admin
               key={active}
               page={active}
@@ -411,6 +437,18 @@ function App({
               sync={() => load(undefined, true)}
               busy={busy}
             />
+          )}
+          {active === "ETF 数据维护" && <EtfAdmin />}
+          {(etf || history.some((v) => etfPages.includes(v))) && (
+            <Activity mode={etf ? "visible" : "hidden"}>
+              <EtfDesk
+                m={market}
+                user={user}
+                persist={persist}
+                page={active}
+                go={go}
+              />
+            </Activity>
           )}
           {active === "历史模拟" && (
             <>
@@ -441,6 +479,7 @@ function App({
             </button>
           )}
           {!training &&
+            !etf &&
             !live &&
             !adminPage &&
             market &&
@@ -452,19 +491,25 @@ function App({
                 查看数据源与更新状态
               </button>
             )}
-          {market && !training && !adminPage && !live && market.revision && (
-            <div className="strategy-info">
-              {tr("修订快照")} #{market.id} ·{" "}
-              {market.revision.dataset || "#" + market.revision.restore} ·{" "}
-              {market.revision.reason}
-            </div>
-          )}
+          {market &&
+            !etf &&
+            !training &&
+            !adminPage &&
+            !live &&
+            market.revision && (
+              <div className="strategy-info">
+                {tr("修订快照")} #{market.id} ·{" "}
+                {market.revision.dataset || "#" + market.revision.restore} ·{" "}
+                {market.revision.reason}
+              </div>
+            )}
           {market ? (
             <div key={selected?.id}>
               {pages.map((page) => {
                 const market =
                   (following.includes(page) ? latest : selected) ?? latest!;
                 if (
+                  etfPages.includes(page) ||
                   page === "盘中模拟" ||
                   replays.includes(page) ||
                   (page !== active && !history.includes(page))
@@ -631,7 +676,7 @@ function App({
                 );
               })}
             </div>
-          ) : live || adminPage || training ? null : (
+          ) : etf || live || adminPage || training ? null : (
             <div className="empty">
               <Database size={32} />
               <h2>{busy ? "正在读取行情…" : "尚无行情快照"}</h2>

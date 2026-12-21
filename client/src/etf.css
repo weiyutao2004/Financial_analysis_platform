@@ -1,0 +1,186 @@
+.et {
+  min-width: 0;
+}
+.et .panel,
+.et .stack,
+.et .panel-top,
+.et .tools,
+.et label {
+  min-width: 0;
+}
+.et .panel-top,
+.et .tools,
+.et .toolbar,
+.et .tabs,
+.et-row {
+  flex-wrap: wrap;
+}
+.et-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+}
+.et-row.et-head {
+  margin: 0;
+  background: white;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 12px 16px;
+}
+.et .toolbar .et-row {
+  margin: 0;
+}
+.et select,
+.et input {
+  max-width: 100%;
+}
+.et-fields,
+.et-duo {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  margin: 14px 0;
+}
+.et-duo {
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+}
+.et-duo > div {
+  min-width: 0;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 12px;
+}
+.et h3 {
+  font-size: 14px;
+  margin: 2px 0 8px;
+}
+.et label {
+  display: grid;
+  gap: 5px;
+  color: #5a7088;
+  font-size: 12px;
+}
+.et .et-check,
+.et .et-weight {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+.et .et-check input {
+  width: 16px;
+  min-height: 16px;
+  accent-color: var(--teal);
+}
+.et .et-weight {
+  align-items: end;
+}
+.et-scroll {
+  overflow: auto;
+  max-height: 380px;
+  margin: 14px 0 6px;
+}
+.et .et-scroll table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.et .et-scroll th {
+  position: sticky;
+  top: 0;
+  background: #f2f6fa;
+  z-index: 2;
+}
+.et .et-scroll tr:hover {
+  background: #eef9f6;
+}
+.et-scroll button {
+  border: 0;
+  color: #176b80;
+  padding: 0 3px;
+  font-size: 12px;
+  background: transparent;
+  min-height: 26px;
+}
+.et-scroll th button {
+  color: #425a71;
+}
+.et .et-active {
+  color: var(--teal);
+  background: #dcf6ef;
+  font-weight: 700;
+}
+.et-count {
+  border-radius: 6px;
+  background: #e3f4f1;
+  color: #057461;
+  font-size: 13px;
+  padding: 4px 9px;
+}
+.et-list {
+  max-height: 310px;
+}
+.et-list td,
+.et-list th {
+  padding: 4px 9px;
+}
+.et-price {
+  font-size: 23px;
+  font-weight: 550;
+}
+.et-matrix td,
+.et-matrix th {
+  padding: 2px;
+}
+.et-matrix td:first-child,
+.et-matrix th:first-child {
+  position: sticky;
+  left: 0;
+  background: #eff4f8;
+  padding: 6px;
+}
+.et-matrix button,
+.et-heat {
+  display: block;
+  width: 100%;
+  padding: 6px;
+  min-width: 54px;
+  text-align: center;
+  color: #14374e;
+  border-radius: 4px;
+}
+.et details {
+  border-top: 1px solid var(--edge);
+  padding: 12px 0 4px;
+  margin-top: 13px;
+}
+.et summary {
+  color: #08766a;
+  font-size: 13px;
+}
+.et p {
+  overflow-wrap: anywhere;
+}
+.et .metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@media (max-width: 760px) {
+  .et .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .et .et-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .et .tools {
+    max-width: 100%;
+  }
+  .et .metrics strong {
+    font-size: 16px;
+  }
+  .et .tabs {
+    max-width: 100%;
+  }
+  .et .toolbar {
+    gap: 10px;
+  }
+}
