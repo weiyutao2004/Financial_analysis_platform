@@ -606,7 +606,7 @@ type Deployment = {
     config: Setup;
   }[];
 };
-const eventLabels: Record<string, string> = {
+export const eventLabels: Record<string, string> = {
   observed: "仅观察",
   missed: "已过截止",
   skip: "跳过",

@@ -1,5 +1,12 @@
-import { useState, useEffect, useRef } from "react";
-import { Play, Save, FileCode2 } from "lucide-react";
+/// <reference types="vite/client" />
+import { eventLabels } from "./EtfPaper";
+import manual from "./PythonAPI.md?raw";
+import { Tabs } from "./common";
+import { Dialog } from "./Dialog";
+import { Archive, ResearchDocs } from "./ResearchLab";
+import "./studio.css";
+import { lazy, Suspense, useState, useEffect, useRef } from "react";
+import { Play, Save, FileCode2, Trash2, ChevronLeft } from "lucide-react";
 import { Panel, api, fmt, Metrics } from "./common";
 import {
   base,
@@ -47,6 +54,7 @@ export type Project = {
   id?: number;
 };
 export type Revision = {
+  project?: string;
   id: number;
   status: string;
   name: string;
@@ -66,13 +74,13 @@ type Props = {
   project?: Project;
   go: (p: string) => void;
   explain: (s: string) => void;
-  deploy: (
-    id: number,
-    symbols: string[],
-    terms: Record<string, number>,
-  ) => void;
+  admin: boolean;
+  account: (id: number) => void;
+  template: (config: Job["config"]) => void;
+  legacy: (job: Job) => void;
 };
 type Plan = typeof costs & {
+  project?: string;
   source: string;
   name: string;
   symbol: string;
@@ -170,104 +178,300 @@ function fresh(obj: Data, symbol = defaults(obj).symbol, benchmark?: string) {
     end: p.test.end,
   };
 }
+type Draft = { revision: number; updated: string; plan: Plan };
+const PythonEditor = lazy(() => import("./PythonEditor"));
+const key = () =>
+  Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) =>
+    n.toString(16).padStart(8, "0"),
+  ).join("");
+const working = (s: string) =>
+  ["queued", "running", "locked", "testing"].includes(s);
+
 export function Studio(props: Props) {
-  const [rev, set] = useState(0);
+  const [rev, set] = useState(0),
+    [docs, show] = useState(false);
   const data = useGet<Data>(base + "datasets", rev),
     access = useGet<Access>("studio/access", rev);
+  const obj = data.value;
+  const ability = access.value;
+  const can = !!(
+    ability?.runtime &&
+    ability.python &&
+    (!ability.expires || ability.expires * 1000 > Date.now())
+  );
+  const reason =
+    access.error ||
+    (!ability
+      ? "…"
+      : !ability.runtime
+        ? "隔离环境未启用 · 可编辑和保存"
+        : !ability.python
+          ? "运行需管理员授权"
+          : can
+            ? ""
+            : "授权已过期");
   return (
-    <div className="et stack">
-      <div className="toolbar">
-        <div>
-          <b>Python · 债券 ETF 日线</b>　
-          <span className="muted">
-            {access.error ||
-              (!access.value
-                ? "…"
-                : !access.value.runtime
-                  ? "隔离环境未启用 · 可编辑和保存"
-                  : !access.value.python
-                    ? "运行需管理员授权"
-                    : access.value.expires &&
-                        access.value.expires * 1000 <= Date.now()
-                      ? "授权已过期"
-                      : "WASI · " + access.value.daily + " 次 / 日")}
-          </span>
+    <div className="studio et">
+      {obj && Object.keys(obj.quotes).length >= 2 ? (
+        <Editor
+          {...props}
+          obj={obj}
+          access={ability}
+          refresh={() => set(rev + 1)}
+          docs={() => show(true)}
+          can={can}
+          reason={reason}
+        />
+      ) : (
+        <div className="studio-empty">
+          <h2>Python 策略</h2>
+          <p>
+            {data.error ||
+              (!obj
+                ? "载入中"
+                : "请管理员下载至少两只债券 ETF 的日线，分别用作标的与基准。")}
+          </p>
+          <div className="hc-row">
+            <button onClick={() => show(true)}>API 文档</button>
+            <button onClick={() => set(rev + 1)}>刷新数据</button>
+          </div>
         </div>
-        <div className="tools">
-          <button onClick={() => set(rev + 1)}>刷新数据</button>
-          <button onClick={() => props.go("模型实验")}>内置模型</button>
-          <button onClick={() => props.go("ETF 回测")}>规则回测</button>
-        </div>
-      </div>
-      {data.error && <div className="warning">{data.error}</div>}
-      {data.value &&
-        (Object.keys(data.value.quotes).length >= 2 ? (
-          <Editor {...props} obj={data.value} access={access.value} />
-        ) : (
-          <Panel title="准备数据">
-            请管理员下载至少两只债券 ETF 的日线，分别用作标的与基准。
-          </Panel>
-        ))}
+      )}
+      {docs && (
+        <Documentation
+          admin={props.admin}
+          obj={obj}
+          close={() => show(false)}
+        />
+      )}
     </div>
   );
 }
+
+function Documentation({
+  admin,
+  obj,
+  close,
+}: {
+  admin: boolean;
+  obj?: Data;
+  close: () => void;
+}) {
+  const [tab, view] = useState("接口说明");
+  const coverage = Object.entries(obj?.quotes ?? {}).map(([k, q]) => [
+    k,
+    obj!.catalog[k]?.name ?? "",
+    q.version,
+    q.first,
+    q.last,
+    q.count,
+  ]);
+  const snapshots = (obj?.snapshots ?? []).map((q) => [q.id, q.asof]);
+  function download() {
+    const appendix =
+      "\n## 本次下载时可读取的 ETF 日线\n\n| 代码 | 名称 | 版本 | 首日 | 末日 | 行数 |\n|---|---|---|---|---|---|\n" +
+      coverage.map((r) => "| " + r.join(" | ") + " |").join("\n") +
+      "\n\n## 可选利率快照\n\n" +
+      snapshots.map(([id, d]) => "- #" + id + " · " + d).join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(
+      new Blob([manual, appendix], { type: "text/markdown;charset=utf-8" }),
+    );
+    a.download = "Hengchuan-Python-API-v0.16.md";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  }
+  return (
+    <Dialog title="Python API" wide close={close}>
+      <div className="hc-row">
+        <Tabs
+          options={
+            admin
+              ? ["接口说明", "数据清单"]
+              : ["接口说明", "数据清单", "本地访问"]
+          }
+          value={tab}
+          onChange={view}
+        />
+        <button className="primary hc-end" onClick={download}>
+          下载 Markdown
+        </button>
+      </div>
+      <div className="ref-doc">
+        {tab === "接口说明" ? (
+          <pre translate="no">{manual}</pre>
+        ) : tab === "数据清单" ? (
+          <>
+            <Grid
+              headers={["代码", "名称", "版本", "首日", "末日", "行数"]}
+              rows={coverage}
+            />
+            <Grid headers={["利率快照", "时间"]} rows={snapshots} />
+          </>
+        ) : (
+          <ResearchDocs />
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
 function Editor({
   obj,
-  project,
   access,
-  go,
+  project,
+  can,
+  reason,
+  refresh,
+  docs,
+  admin,
+  account,
   explain,
-  deploy,
-}: Props & { obj: Data; access?: Access }) {
-  const [id, choose] = useState(0),
-    [rev, update] = useState(0),
+  template,
+  legacy,
+}: Props & {
+  obj: Data;
+  access?: Access;
+  can: boolean;
+  reason: string;
+  refresh: () => void;
+  docs: () => void;
+}) {
+  const [tab, view] = useState("list"),
+    [panel, show] = useState(""),
+    [id, choose] = useState(0),
+    [rev, reload] = useState(0);
+  const [plan, edit] = useState<Plan>(() => fresh(obj)),
+    [validation, preview] = useState(false),
     [message, warn] = useState(""),
     [busy, lock] = useState(false);
-  const [plan, edit] = useState<Plan>(() => fresh(obj)),
-    [tab, view] = useState("edit"),
-    [validation, preview] = useState(false);
+  const [dirty, mark] = useState(false),
+    [saving, indicator] = useState(""),
+    [draftError, problem] = useState("");
+  const lastSaved = useRef<Plan>(undefined);
+  // Serialize optimistic draft writes per editor. Never replace a newer edit with a late response.
   const applied = useRef<Project>(undefined),
-    initialized = useRef(false);
-  const list = useGet<Revision[]>("studio", rev);
-  const info = useGet<Run>(id ? "studio/" + id : "", rev);
-  const job = info.value;
-  const running =
-    job && ["queued", "running", "locked", "testing"].includes(job.status);
-  const can =
-    access?.runtime &&
-    access.python &&
-    (!access.expires || access.expires * 1000 > Date.now());
-  const refresh = () => update((x) => x + 1);
-  const open = (n: number) => {
-    choose(n);
-    preview(false);
-    warn("");
-    view("result");
-  };
+    revision = useRef(0),
+    writing = useRef<Promise<void> | null>(null),
+    latest = useRef(plan);
+  const drafts = useGet<Draft[]>("studio/drafts", rev),
+    list = useGet<Revision[]>("studio", rev);
+  const info = useGet<Run>(id ? "studio/" + id : "", rev),
+    job = info.value;
+  const running = !!job && working(job.status);
+  function update() {
+    reload((n) => n + 1);
+  }
   useEffect(() => {
-    if (!list.value) return;
-    if (project && project !== applied.current) {
-      warn("");
-      applied.current = project;
-      if (project.id) open(project.id);
-      else if (project.config) {
-        const c = project.config;
-        const source =
-          "FEATURES = " +
-          JSON.stringify(c.factors.map((f) => [f.key, f.window, f.lag])) +
-          "\nEVERY = " +
-          c.frequency +
-          "\nHORIZON = " +
-          c.horizon +
-          "\nTARGET = " +
-          JSON.stringify(c.target) +
-          "\n\n" +
-          templates[0]
-            .slice(templates[0].indexOf("def train"))
-            .replace("alpha=1", "alpha=" + c.alpha)
-            .replace("score > 0", "score > " + c.threshold)
-            .replace(": 0.8}", ": " + c.allocation / 100 + "}");
-        edit({
+    if (!running && !list.value?.some((r) => working(r.status))) return;
+    const t = setInterval(update, 1800);
+    return () => clearInterval(t);
+  }, [running, list.value]);
+  function setPlan(p: Plan, r = 0, changed = false) {
+    latest.current = p;
+    edit(p);
+    mark(changed);
+    problem("");
+    indicator("");
+    warn("");
+    revision.current = r;
+  }
+  function start(p: Plan, r = 0, n = 0, changed = false) {
+    setPlan({ ...p, project: p.project || key() }, r, changed);
+    choose(n);
+    view("edit");
+    preview(false);
+    show("");
+  }
+  function patch(v: Partial<Plan>) {
+    const p = { ...latest.current, ...v };
+    latest.current = p;
+    edit(p);
+    mark(true);
+    problem("");
+    indicator("待保存");
+  }
+  async function save() {
+    if (!dirty) return true;
+    const p = latest.current;
+    if (writing.current) {
+      await writing.current;
+      if (p !== latest.current) return false;
+      if (lastSaved.current === p) return true;
+    }
+    let finish!: () => void;
+    writing.current = new Promise((resolve) => {
+      finish = resolve;
+    });
+    indicator("保存中");
+    try {
+      const res = await api<{ revision: number }>(
+        "studio/drafts?revision=" + revision.current,
+        p,
+        "PUT",
+      );
+      if (p.project === latest.current.project) {
+        lastSaved.current = p;
+        revision.current = res.revision;
+        if (p === latest.current) {
+          mark(false);
+          indicator("已自动保存");
+          problem("");
+        }
+      }
+      return p === latest.current;
+    } catch (e) {
+      if (p === latest.current) {
+        problem((e as Error).message);
+        indicator("保存失败");
+      }
+      return false;
+    } finally {
+      writing.current = null;
+      finish();
+    }
+  }
+  useEffect(() => {
+    if (!dirty) return;
+    const t = setTimeout(() => {
+      if (!draftError) void save();
+    }, 500);
+    const block = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = true;
+    };
+    window.addEventListener("beforeunload", block);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("beforeunload", block);
+    };
+  }, [plan, dirty, draftError]);
+  useEffect(() => {
+    if (!project || project === applied.current) return;
+    applied.current = project;
+    if (project.id) {
+      void open(project.id);
+      return;
+    }
+    if (project.config) {
+      const c = project.config;
+      const source =
+        "FEATURES = " +
+        JSON.stringify(c.factors.map((f) => [f.key, f.window, f.lag])) +
+        "\nEVERY = " +
+        c.frequency +
+        "\nHORIZON = " +
+        c.horizon +
+        "\nTARGET = " +
+        JSON.stringify(c.target) +
+        "\n\n" +
+        templates[0]
+          .slice(templates[0].indexOf("def train"))
+          .replace("alpha=1", "alpha=" + c.alpha)
+          .replace("score > 0", "score > " + c.threshold)
+          .replace(": 0.8}", ": " + c.allocation / 100 + "}");
+      start(
+        {
           ...fresh(obj, c.symbol, c.benchmark),
           ...costsOf(c),
           name: c.name.slice(0, 48) + " · Ridge",
@@ -278,40 +482,68 @@ function Editor({
           start: c.validation.start,
           testFrom: c.test.start,
           end: c.test.end,
-        });
-        choose(0);
-        view("edit");
-        warn(
-          "已带入品种、因子、成本与分段起日。模板采用单次岭回归，请复核分段和参数后运行。",
-        );
-      } else if (project.symbol && obj.quotes[project.symbol]) {
-        edit(
-          fresh(
-            obj,
-            project.symbol,
-            project.benchmark && obj.quotes[project.benchmark]
-              ? project.benchmark
-              : undefined,
-          ),
-        );
-        choose(0);
-        view("edit");
-      }
-    } else if (!initialized.current && list.value.length)
-      open(list.value[0].id);
-    initialized.current = true;
-  }, [project, list.value]);
-  useEffect(() => {
-    if (!running) return;
-    const t = setInterval(refresh, 2000);
-    return () => clearInterval(t);
-  }, [running]);
-  function patch(v: Partial<Plan>) {
-    edit({ ...plan, ...v });
+        },
+        0,
+        0,
+        true,
+      );
+    } else if (project.symbol && obj.quotes[project.symbol])
+      start(
+        fresh(
+          obj,
+          project.symbol,
+          project.benchmark && obj.quotes[project.benchmark]
+            ? project.benchmark
+            : undefined,
+        ),
+        0,
+        0,
+        true,
+      );
+  }, [project]);
+  async function open(n: number) {
+    lock(true);
+    warn("");
+    try {
+      const r = await api<Run>("studio/" + n);
+      const d = (await api<Draft[]>("studio/drafts")).find(
+        (x) => x.plan.project === r.plan.project,
+      );
+      start(d?.plan ?? { ...r.plan, project: key() }, d?.revision ?? 0, n);
+      view(r.status === "saved" ? "edit" : "result");
+      if (r.status === "saved" && d) view("result");
+    } catch (e) {
+      warn((e as Error).message);
+    } finally {
+      lock(false);
+    }
+  }
+  async function back() {
+    if (dirty && !(await save()) && !confirm(tr("草稿尚未保存，仍然离开？")))
+      return;
+    view("list");
+    mark(false);
+    problem("");
+    choose(0);
+    warn("");
+    update();
+  }
+  async function remove(d: Draft) {
+    if (!confirm(tr("删除草稿？已保存的版本和实测继续保留。"))) return;
+    try {
+      await api(
+        "studio/drafts/" + d.plan.project + "?revision=" + d.revision,
+        {},
+        "DELETE",
+      );
+      update();
+    } catch (e) {
+      warn((e as Error).message);
+    }
   }
   function pair(s: string, b: string) {
     const next = fresh(obj, s, b === s ? plan.symbol : b);
-    edit({
+    patch({
       ...next,
       name: plan.name,
       source: plan.source,
@@ -320,147 +552,431 @@ function Editor({
     });
   }
   async function run(op: string) {
+    if (busy || (running && op !== "cancel") || (op === "run" && !can)) return;
     if (
-      busy ||
-      (op === "test" &&
-        !confirm(tr("锁定本版本并评估测试集？每个版本只能评估一次。")))
+      op === "test" &&
+      !confirm(tr("锁定本版本并评估测试集？每个版本只能评估一次。"))
     )
       return;
     lock(true);
     warn("");
     try {
-      if (op === "save" || op === "run") {
+      if (op === "run" || op === "save") {
+        if (dirty && !(await save())) return;
         const r = await api<{ id: number }>(
           "studio?run=" + (op === "run"),
           plan,
         );
-        open(r.id);
-      } else await api("studio/" + id + "/" + op, {});
-      refresh();
+        choose(r.id);
+        preview(false);
+        view("result");
+      } else {
+        await api("studio/" + id + "/" + op, {});
+        preview(false);
+      }
+      update();
     } catch (e) {
       warn((e as Error).message);
     } finally {
       lock(false);
     }
   }
+  const revisions = list.value ?? [];
+  const versionsHere = revisions.filter(
+    (r) => r.id === id || (r.project && r.project === plan.project),
+  );
+  const error = message || info.error || list.error || drafts.error;
+  const snap = job?.plan;
+  const changed =
+    !!snap &&
+    Object.keys(plan).some(
+      (k) =>
+        k !== "project" &&
+        JSON.stringify(plan[k as keyof Plan]) !==
+          JSON.stringify(snap[k as keyof Plan]),
+    );
   const result = validation
     ? job?.report.validation
     : (job?.report.test ?? job?.report.validation);
-  const error = message || list.error || info.error;
-  return (
-    <>
-      <div className="et-row et-head">
-        <FileCode2 size={19} />
-        <select
-          value={id}
-          aria-label="策略版本"
-          onChange={(e) =>
-            +e.target.value ? open(+e.target.value) : (choose(0), view("edit"))
-          }
-        >
-          <option value={0}>当前草稿</option>
-          {list.value?.map((r) => (
-            <option key={r.id} value={r.id}>
-              #{r.id} · {r.name} · {status[r.status]}
-            </option>
-          ))}
-        </select>
-        <div className="tabs">
-          <button
-            className={tab === "edit" ? "selected" : ""}
-            onClick={() => view("edit")}
-          >
-            编辑草稿
+  const isTest = !!result && result === job?.report.test;
+  const latestFor = (d: Draft) =>
+    revisions.find((v) => v.project === d.plan.project);
+  if (tab === "list")
+    return (
+      <div className="library">
+        <div className="hc-row">
+          <h2>我的策略</h2>
+          <small>{reason || "Python · ETF"}</small>
+          <button className="hc-end" onClick={docs}>
+            API 文档
           </button>
-          <button
-            disabled={!id}
-            className={tab === "result" ? "selected" : ""}
-            onClick={() => view("result")}
-          >
-            版本与报告
-          </button>
-          <button
-            className={tab === "docs" ? "selected" : ""}
-            onClick={() => view("docs")}
-          >
-            Python API
+          <button className="primary" onClick={() => show("new")}>
+            ＋ 新建策略
           </button>
         </div>
-        {running && <button onClick={() => run("cancel")}>取消任务</button>}
-      </div>
-      {error && <div className="warning">{error}</div>}
-      {tab === "edit" && (
-        <div className="codegrid">
-          <Panel
-            title={
-              <input
-                aria-label="策略名称"
-                value={plan.name}
-                onChange={(e) => patch({ name: e.target.value })}
-                maxLength={60}
-              />
-            }
-            actions={
-              <div className="tools">
-                <button disabled={busy} onClick={() => run("save")}>
-                  <Save size={14} />
-                  保存版本
-                </button>
+        {error && <p className="warning">{error}</p>}
+        {drafts.value?.length ? (
+          <Grid
+            headers={["策略名称", "标的 / 基准", "更新日期", "最新版本", ""]}
+            rows={drafts.value.map((d) => {
+              const r = latestFor(d);
+              return [
                 <button
-                  className="primary"
-                  disabled={!can || busy || !!running}
-                  onClick={() => run("run")}
+                  className="fx-link"
+                  onClick={() => start(d.plan, d.revision, r?.id)}
+                  translate="no"
                 >
-                  <Play size={14} />
-                  运行验证
-                </button>
-              </div>
-            }
-          >
-            <div className="editorframe" translate="no">
-              <textarea
-                value={plan.source}
-                spellCheck={false}
-                aria-label="Python"
-                wrap="off"
-                maxLength={32768}
-                onChange={(e) => patch({ source: e.target.value })}
-                onKeyDown={(e) => {
-                  if (e.key === "Tab" && !e.shiftKey) {
-                    e.preventDefault();
-                    const t = e.currentTarget;
-                    t.setRangeText(
-                      "    ",
-                      t.selectionStart,
-                      t.selectionEnd,
-                      "end",
-                    );
-                    patch({ source: t.value });
-                  }
-                }}
-              />
+                  {d.plan.name}
+                </button>,
+                d.plan.symbol + " / " + d.plan.benchmark,
+                d.updated.slice(0, 16).replace("T", " "),
+                r ? (
+                  <button onClick={() => open(r.id)}>
+                    #{r.id} · {status[r.status]}
+                  </button>
+                ) : (
+                  "—"
+                ),
+                <button aria-label="删除草稿" onClick={() => remove(d)}>
+                  <Trash2 size={14} />
+                </button>,
+              ];
+            })}
+          />
+        ) : (
+          <div className="studio-empty">
+            <FileCode2 size={30} />
+            <b>从模板开始</b>
+            <div className="hc-row">
+              <button onClick={() => start(fresh(obj), 0, 0, true)}>
+                岭回归轮动
+              </button>
+              <button
+                onClick={() =>
+                  start(
+                    { ...fresh(obj), name: "趋势轮动", source: templates[1] },
+                    0,
+                    0,
+                    true,
+                  )
+                }
+              >
+                趋势轮动
+              </button>
             </div>
-            <div className="et-row">
-              <span className="muted">
-                strategy.py · {plan.source.split("\n").length} 行
-              </span>
-              {["岭回归轮动", "趋势轮动"].map((k, i) => (
+          </div>
+        )}
+        <div className="hc-row">
+          <button
+            onClick={() => {
+              refresh();
+              update();
+            }}
+          >
+            刷新数据
+          </button>
+          {!admin && <button onClick={() => show("old")}>旧版实验</button>}
+        </div>
+        {revisions.length > 0 && (
+          <>
+            <h2>最近版本</h2>
+            <Grid
+              headers={["版本", "策略", "标的", "状态", "日期"]}
+              rows={revisions.map((r) => [
+                <button disabled={busy} onClick={() => open(r.id)}>
+                  #{r.id} →
+                </button>,
+                r.name,
+                r.symbol,
+                status[r.status],
+                r.end,
+              ])}
+            />
+          </>
+        )}
+        {panel === "new" && (
+          <Dialog title="新建策略" close={() => show("")}>
+            <div className="hc-form">
+              {["岭回归轮动", "趋势轮动", "空白策略"].map((n, i) => (
                 <button
-                  key={k}
-                  onClick={() => {
-                    if (
-                      templates.includes(plan.source) ||
-                      confirm(tr("用模板替换当前草稿？"))
+                  key={n}
+                  onClick={() =>
+                    start(
+                      {
+                        ...fresh(obj),
+                        name: n,
+                        source:
+                          i === 0
+                            ? fresh(obj).source
+                            : i === 1
+                              ? templates[1]
+                              : "def on_close(ctx):\n    return None",
+                      },
+                      0,
+                      0,
+                      true,
                     )
-                      patch({ source: templates[i], name: k });
-                  }}
+                  }
                 >
-                  {k}
+                  {n}
                 </button>
               ))}
             </div>
-          </Panel>
-          <Panel title="回测设置">
+          </Dialog>
+        )}
+        {panel === "old" && (
+          <Dialog title="旧版实验" wide close={() => show("")}>
+            <Archive deploy={legacy} template={template} />
+          </Dialog>
+        )}
+      </div>
+    );
+  return (
+    <>
+      <div className="hc-row studio-bar">
+        <button title="我的策略" aria-label="我的策略" onClick={back}>
+          <ChevronLeft size={17} />
+        </button>
+        {tab === "edit" ? (
+          <input
+            aria-label="策略名称"
+            maxLength={60}
+            value={plan.name}
+            onChange={(e) => patch({ name: e.target.value })}
+          />
+        ) : (
+          <b translate="no">{job?.plan.name || plan.name}</b>
+        )}
+        <div className="switch">
+          <Tabs
+            options={["代码", "回测", "模拟实测"]}
+            value={
+              tab === "edit" ? "代码" : tab === "result" ? "回测" : "模拟实测"
+            }
+            onChange={(v) =>
+              view(v === "代码" ? "edit" : v === "回测" ? "result" : "forward")
+            }
+          />
+        </div>
+        <div className="hc-row hc-end">
+          {tab === "edit" ? (
+            <>
+              <button onClick={docs}>API 文档</button>
+              <button
+                disabled={busy || running}
+                onClick={() => run("save")}
+                title="保存版本"
+              >
+                <Save size={15} />
+              </button>
+              <button
+                className="primary"
+                disabled={!can || busy || running}
+                title={reason || "Ctrl + Enter"}
+                onClick={() => run("run")}
+              >
+                <Play size={14} />
+                运行回测
+              </button>
+            </>
+          ) : (
+            <>
+              {id > 0 && (
+                <select
+                  aria-label="策略版本"
+                  value={id}
+                  onChange={(e) => {
+                    choose(+e.target.value);
+                    preview(false);
+                    warn("");
+                  }}
+                >
+                  {versionsHere.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      #{r.id} · {status[r.status]}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {tab === "result" && job?.status === "validated" && (
+                <button
+                  className="primary"
+                  disabled={!can || busy}
+                  onClick={() => run("test")}
+                >
+                  锁定并评估测试集
+                </button>
+              )}
+              {tab === "result" &&
+                job?.status === "complete" &&
+                isTest &&
+                !admin && (
+                  <button className="primary" onClick={() => view("forward")}>
+                    转模拟实测 →
+                  </button>
+                )}
+              {running && (
+                <button disabled={busy} onClick={() => run("cancel")}>
+                  取消任务
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+      {error && <div className="warning">{error}</div>}
+      {tab === "edit" ? (
+        <>
+          <div className="hc-row filebar">
+            <b>strategy.py</b>
+            <small>{reason || saving}</small>
+            <button className="hc-end" onClick={() => show("env")}>
+              回测环境　{plan.symbol} / {plan.benchmark}　⌄
+            </button>
+          </div>
+          {draftError && (
+            <div className="warning">
+              {draftError}{" "}
+              <button
+                onClick={() =>
+                  start(
+                    {
+                      ...plan,
+                      project: key(),
+                      name: plan.name.slice(0, 55) + " 副本",
+                    },
+                    0,
+                    0,
+                    true,
+                  )
+                }
+              >
+                另存为新策略
+              </button>
+            </div>
+          )}
+          <div className="ide">
+            <Suspense fallback={<p>载入中</p>}>
+              <PythonEditor
+                key={plan.project}
+                value={plan.source}
+                update={(source) => patch({ source })}
+                run={() => run("run")}
+                save={() => run("save")}
+                error={changed ? undefined : job?.error}
+              />
+            </Suspense>
+          </div>
+          <div className="hc-row filebar">
+            <b>输出</b>
+            {job && (
+              <small>
+                #{id} · {status[job.status]} {changed ? "· 草稿已修改" : ""}
+              </small>
+            )}
+            <small className="hc-end">
+              {plan.source.split("\n").length} 行
+            </small>
+          </div>
+          <pre className="ide-output" translate="no">
+            {job?.error ||
+              result?.logs.join("\n") ||
+              tr("print 输出将在回测后显示")}
+          </pre>
+        </>
+      ) : (
+        <>
+          {changed && job && (
+            <div className="filebar">
+              当前显示已保存的版本 #{id}，草稿内容与此版本不同。
+            </div>
+          )}
+          {!job ? (
+            <div className="studio-empty">
+              {id ? "载入中" : "暂无回测版本"}
+              <button onClick={() => view("edit")}>返回代码</button>
+            </div>
+          ) : tab === "forward" ? (
+            <Forward
+              key={id}
+              job={job}
+              access={access}
+              admin={admin}
+              account={account}
+            />
+          ) : (
+            <>
+              <div className="hc-row filebar">
+                {job.report.test ? (
+                  <Tabs
+                    options={["验证集", "锁定测试集"]}
+                    value={validation ? "验证集" : "锁定测试集"}
+                    onChange={(v) => preview(v === "验证集")}
+                  />
+                ) : (
+                  <b>{status[job.status]}</b>
+                )}
+                <small>
+                  {result?.series[0].d} — {result?.series.at(-1)?.d}
+                </small>
+                <button className="hc-end" onClick={() => show("details")}>
+                  代码与参数
+                </button>
+                <button onClick={() => saveJson("strategy-" + id, job)}>
+                  导出 JSON
+                </button>
+              </div>
+              {!!job.report.overlap && (
+                <div className="warning">
+                  测试区间与 {job.report.overlap}{" "}
+                  个已评估版本重叠，结果仅供比较。
+                </div>
+              )}
+              {result ? (
+                <Report
+                  key={id + String(isTest)}
+                  data={result}
+                  name={isTest ? "测试集" : "验证集"}
+                  plan={job.plan}
+                  explain={admin ? undefined : explain}
+                  id={id}
+                />
+              ) : (
+                <div className="studio-empty">
+                  {job.error || status[job.status]}
+                  {!running && (
+                    <button onClick={() => view("edit")}>返回代码</button>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+      {panel === "details" && job && (
+        <Dialog
+          wide
+          title={"#" + id + " · " + job.hash.slice(0, 12)}
+          close={() => show("")}
+        >
+          <div className="hc-row">
+            <button
+              onClick={() => start({ ...job.plan, project: key() }, 0, 0, true)}
+            >
+              复制为新策略
+            </button>
+          </div>
+          <pre className="code-view" translate="no">
+            {job.plan.source}
+          </pre>
+          <pre className="code-view" translate="no">
+            {JSON.stringify({ ...job.plan, source: undefined }, null, 2)}
+          </pre>
+        </Dialog>
+      )}
+      {panel === "env" && (
+        <Dialog title="回测环境" wide close={() => show("")}>
+          <div className="et hc-form">
             <div className="et-fields">
               <label>
                 研究标的
@@ -529,143 +1045,12 @@ function Editor({
             <p>
               验证与测试分开运行。训练仅接收标签已到期的样本。信号按收盘生成，下个交易日开盘模拟成交。
             </p>
-            <button onClick={() => go("数据与因子")}>查询因子 →</button>
-          </Panel>
-        </div>
-      )}
-      {tab === "docs" && (
-        <Panel
-          title="Python API · WASI"
-          actions={
-            <button onClick={() => go("研究 API")}>只读 HTTP API →</button>
-          }
-        >
-          <p>
-            仅支持纯 Python
-            和可用标准库。没有网络、服务器文件、第三方包或账户凭据。请把需要持久化的拟合结果从
-            train 返回，勿依赖全局状态。
-          </p>
-          <Grid
-            headers={["接口", "约定"]}
-            rows={[
-              [
-                "FEATURES",
-                "[(因子 ID, 窗口, 滞后)]，例如 ('momentum', 20, 0)、('G30_d', 5, 1)",
-              ],
-              [
-                "TARGET / HORIZON",
-                "return / excess / up / outperform / drawdown · 1、5、10 或 20 日",
-              ],
-              ["EVERY", "每隔多少个交易日调仓，默认 5"],
-              [
-                "train(ctx) → JSON",
-                "可选。ctx.samples() 返回 X, y。ctx.ridge(X, y, alpha=1) 拟合标准化岭回归",
-              ],
-              [
-                "on_close(ctx)",
-                "必需。返回 {代码: 0 到 1 的权重}。空字典清仓，None 保持，合计 ≤ 1",
-              ],
-              ["ctx.day / symbol / benchmark", "决策日期、标的代码、基准代码"],
-              [
-                "ctx.history(code, count=20, field='c')",
-                "截至当日最近 60 根中的 d / o / h / l / c / v / a / total / dividend / units，缺失为 None",
-              ],
-              [
-                "ctx.curve('G30', offset=0)",
-                "上一交易日可见曲线。offset 增大时继续向前取值",
-              ],
-              [
-                "ctx.x / model / predict()",
-                "当前特征、已冻结训练结果、岭回归预测",
-              ],
-              ["ctx.portfolio", "cash / nav / positions"],
-              [
-                "ctx.skip(reason) / print()",
-                "跳过调仓并记录原因 / 日志保留前 100 条",
-              ],
-            ]}
-          />
-        </Panel>
-      )}
-      {tab === "result" && job && (
-        <>
-          <Panel
-            title={
-              "#" + job.id + " · " + job.plan.name + " · " + status[job.status]
-            }
-            actions={
-              <div className="tools">
-                <button
-                  onClick={() => {
-                    edit(job.plan);
-                    view("edit");
-                  }}
-                >
-                  复制到草稿
-                </button>
-                <button onClick={() => saveJson("strategy-" + id, job)}>
-                  导出 JSON
-                </button>
-                {job.status === "validated" && (
-                  <button
-                    className="primary"
-                    disabled={!can || busy}
-                    onClick={() => run("test")}
-                  >
-                    锁定并评估测试集
-                  </button>
-                )}
-                {job.status === "complete" && (
-                  <button
-                    className="primary"
-                    onClick={() =>
-                      deploy(
-                        id,
-                        [job.plan.symbol, job.plan.benchmark],
-                        costsOf(job.plan),
-                      )
-                    }
-                  >
-                    接入 ETF 模拟盘 →
-                  </button>
-                )}
-              </div>
-            }
-          >
-            <div className="muted">
-              {job.plan.symbol} / {job.plan.benchmark}　·　{job.plan.trainFrom}{" "}
-              → {job.plan.start} → {job.plan.testFrom} → {job.plan.end}　·　
-              {job.hash.slice(0, 12)}
-            </div>
-            {job.error && <div className="warning">{job.error}</div>}
-            <details className="explain" open={!result}>
-              <summary>代码与版本参数</summary>
-              <pre translate="no">{job.plan.source}</pre>
-              <pre translate="no">
-                {JSON.stringify({ ...job.plan, source: undefined }, null, 2)}
-              </pre>
-            </details>
-            {job.report.test && (
-              <div className="tools">
-                <button onClick={() => preview(!validation)}>
-                  {validation ? "查看测试集" : "查看验证集"}
-                </button>
-                <span className="muted">
-                  测试区间与之前的 {job.report.overlap} 个版本重叠
-                </span>
-              </div>
-            )}
-          </Panel>
-          {result && (
-            <Report
-              data={result}
-              name={result === job.report.test ? "测试集" : "验证集"}
-              plan={job.plan}
-              explain={explain}
-              id={id}
-            />
-          )}
-        </>
+
+            <button className="primary" onClick={() => show("")}>
+              完成
+            </button>
+          </div>
+        </Dialog>
       )}
     </>
   );
@@ -679,33 +1064,44 @@ function Report({
   data: r,
   name,
   plan,
-  explain,
   id,
+  explain,
 }: {
   data: Result;
   name: string;
   plan: Plan;
-  explain: Props["explain"];
   id: number;
+  explain?: Props["explain"];
 }) {
-  const dates = r.series.map((t) => t.d);
+  const [chart, set] = useState("累计收益"),
+    [tab, view] = useState("调仓信号");
+  const dates = r.series.map((s) => s.d);
   return (
-    <>
+    <div className="studio-report">
       <Metrics
         items={[
           ["策略收益", pct(r.stats.gain, 3)],
           ["基准收益", pct(r.benchmark.gain, 3)],
+          ["超额收益", pct(r.stats.gain - r.benchmark.gain, 3)],
           ["最大回撤", pct(r.stats.dd, 3)],
           ["夏普比率", fmt(r.stats.sharpe ?? undefined, 3)],
         ]}
       />
-      <Panel
-        title={name + " · " + dates[0] + " — " + dates.at(-1)}
-        actions={
+      <div className="hc-row">
+        <Tabs
+          options={["累计收益", "权益", "回撤"]}
+          value={chart}
+          onChange={set}
+        />
+        <small>
+          {plan.symbol} / {plan.benchmark}　·　{name}
+        </small>
+        {explain && (
           <button
+            className="hc-end"
             onClick={() =>
               explain(
-                "请解读这份 ETF 回测摘要，说明风险和样本限制。策略 #" +
+                "请解释 ETF 策略 #" +
                   id +
                   " " +
                   name +
@@ -715,57 +1111,344 @@ function Report({
                   plan.benchmark +
                   " " +
                   dates[0] +
-                  " 至 " +
+                  " — " +
                   dates.at(-1) +
-                  "，收益 " +
+                  " 策略收益 " +
                   pct(r.stats.gain, 3) +
-                  "，基准 " +
+                  " 基准 " +
                   pct(r.benchmark.gain, 3) +
-                  "，最大回撤 " +
+                  " 回撤 " +
                   pct(r.stats.dd, 3) +
-                  "，成交 " +
+                  " 成交 " +
                   r.orders.length +
-                  " 笔。",
+                  " 笔，说明样本局限。",
               )
             }
           >
             请智能体解释 →
           </button>
+        )}
+      </div>
+      <Timeline
+        key={chart}
+        dates={dates}
+        lines={
+          chart === "回撤"
+            ? [{ name: "回撤 %", data: r.series.map((t) => t.dd * 100) }]
+            : (
+                [
+                  ["策略", "nav"],
+                  ["基准", "benchmark"],
+                ] as const
+              ).map(([label, k]) => ({
+                name: label + (chart === "权益" ? " CNY" : " %"),
+                data: r.series.map((t) =>
+                  chart === "权益" ? t[k] : (t[k] / plan.capital - 1) * 100,
+                ),
+              }))
         }
-      >
-        <Timeline
-          dates={dates}
-          lines={[
-            { name: "策略权益", data: r.series.map((t) => t.nav) },
-            { name: "基准权益", data: r.series.map((t) => t.benchmark) },
+      />
+      <div className="switch">
+        <Tabs
+          options={["调仓信号", "成交记录", "运行日志", "统计"]}
+          value={tab}
+          onChange={view}
+        />
+      </div>
+      {tab === "成交记录" ? (
+        <Trades rows={r.orders} />
+      ) : tab === "运行日志" ? (
+        <pre className="code-view" translate="no">
+          {r.logs.join("\n") || "—"}
+        </pre>
+      ) : tab === "统计" ? (
+        <Grid
+          headers={[
+            "年化",
+            "佣金",
+            "滑点及价差",
+            "分红",
+            "训练样本",
+            "标签最晚到期",
+          ]}
+          rows={[
+            [
+              pct(r.stats.annual),
+              fmt(r.fees),
+              fmt(r.impact),
+              fmt(r.income),
+              r.training.count,
+              r.training.mature || "—",
+            ],
           ]}
         />
-        <p>
-          年化 {pct(r.stats.annual)}　·　佣金 {fmt(r.fees)}　·　滑点及价差{" "}
-          {fmt(r.impact)}　·　分红 {fmt(r.income)}　·　训练样本{" "}
-          {r.training.count}　·　标签最晚到期 {r.training.mature || "—"}
+      ) : (
+        <Grid
+          headers={["信号日", "目标仓位", "对应成交日"]}
+          rows={r.signals.map((s) => [
+            s.d,
+            s.target
+              ? Object.entries(s.target)
+                  .map(([k, v]) => k + " " + pct(v))
+                  .join(" / ") || "清仓"
+              : "跳过",
+            r.orders.find((o) => o.signal === s.d)?.d || "—",
+          ])}
+        />
+      )}
+    </div>
+  );
+}
+
+type PaperSummary = {
+  strategy?: { job: number; active: boolean };
+  id: number;
+  name: string;
+  day: string;
+  nav: number;
+  mode: string;
+  symbols: string[];
+  pending: boolean;
+};
+type Binding = {
+  active: boolean;
+  message: string;
+  config?: { source: string; job: number; mode: string };
+  events: {
+    config?: { source: string; job: number };
+    day: string;
+    state: string;
+    target?: Record<string, number>;
+  }[];
+};
+function Forward({
+  job,
+  access,
+  admin,
+  account,
+}: {
+  job: Run;
+  access?: Access;
+  admin: boolean;
+  account: Props["account"];
+}) {
+  const [rev, tick] = useState(0),
+    [selected, pick] = useState<number>(),
+    [msg, warn] = useState(""),
+    [busy, lock] = useState(false);
+  const allowed = !!(
+    access?.python &&
+    (access.auto || access.observe) &&
+    (!access.expires || access.expires * 1000 > Date.now())
+  );
+  const [choice, set] = useState<string>();
+  const mode = choice ?? (access?.auto ? "auto" : "observe");
+  const valid = job.status === "complete" && !admin;
+  const list = useGet<PaperSummary[]>(valid ? "etf-paper" : "", rev);
+  const ready = (list.value ?? []).filter(
+    (a) =>
+      a.mode === "daily" &&
+      a.day >= job.plan.end &&
+      [job.plan.symbol, job.plan.benchmark].every((c) => a.symbols.includes(c)),
+  );
+  const id =
+    selected ??
+    ready.find((v) => v.strategy?.job === job.id && v.strategy.active)?.id ??
+    ready.find((v) => v.strategy?.job === job.id)?.id ??
+    0;
+  const a = ready.find((v) => v.id === id);
+  const state = useGet<Binding>(id ? "automation/" + id : "", rev);
+  const d = state.value,
+    bound = d?.config?.source === "python" && d.config.job === job.id;
+  const refresh = () => tick((n) => n + 1);
+  useEffect(() => {
+    if (!d?.active) return;
+    const t = setInterval(refresh, 30000);
+    return () => clearInterval(t);
+  }, [d?.active]);
+  async function submit(op: string) {
+    lock(true);
+    warn("");
+    try {
+      if (op === "create") {
+        const p = job.plan,
+          r = await api<{ id: number }>("etf-paper", {
+            ...costsOf(p),
+            versions: p.versions,
+            mode: "daily",
+            name: (p.name + " #" + job.id).slice(0, 40),
+            rule: "fixed",
+            benchmark: p.benchmark,
+            weights: { [p.symbol]: 80 },
+          });
+        pick(r.id);
+      } else {
+        const cfg = bound ? d?.config : { mode, source: "python", job: job.id };
+        if (
+          !op &&
+          !confirm(tr("确认将此版本绑定至模拟账户？已锁定的模拟订单不可撤回。"))
+        )
+          return;
+        await api("automation/" + id + op, op ? {} : cfg);
+      }
+      refresh();
+    } catch (e) {
+      warn((e as Error).message);
+    } finally {
+      lock(false);
+    }
+  }
+  if (!valid)
+    return (
+      <div className="studio-empty">
+        {admin
+          ? "管理员可运行验证和锁定测试。模拟实测使用个人账户。"
+          : "请先完成锁定测试"}
+      </div>
+    );
+  return (
+    <div className="forward-view">
+      <h2>接入 ETF 模拟盘</h2>
+      <div>
+        策略版本{" "}
+        <b translate="no">
+          #{job.id} · {job.plan.name}
+        </b>
+      </div>
+      <div>
+        标的与基准{" "}
+        <b>
+          {job.plan.symbol} / {job.plan.benchmark}
+        </b>
+      </div>
+      <div>
+        模拟账户
+        <div className="hc-row">
+          <select
+            aria-label="模拟账户"
+            value={id ?? 0}
+            onChange={(e) => {
+              pick(+e.target.value);
+              warn("");
+            }}
+          >
+            {ready.map((v) => (
+              <option key={v.id} value={v.id}>
+                #{v.id} {v.name} {v.strategy ? " · #" + v.strategy.job : ""}
+              </option>
+            ))}
+            <option value={0}>新建同参数账户</option>
+          </select>
+          {a && <button onClick={() => account(a.id)}>账户明细 →</button>}
+        </div>
+      </div>
+      {!id ? (
+        <div>
+          初始资金 CNY<b>{fmt(job.plan.capital)}</b>
+        </div>
+      ) : (
+        a && (
+          <div>
+            {a.day}　权益 CNY<b>{fmt(a.nav)}</b>
+          </div>
+        )
+      )}
+      {a && !bound && !d?.active && (
+        <div>
+          运行模式
+          <select
+            aria-label="运行模式"
+            value={mode}
+            onChange={(e) => set(e.target.value)}
+          >
+            {access?.auto && <option value="auto">自动模拟</option>}
+            {access?.observe && <option value="observe">仅观察</option>}
+          </select>
+        </div>
+      )}
+      {bound && (
+        <div>
+          {d.config?.mode === "auto" ? "自动模拟" : "仅观察"}
+          <b>{d.active ? "运行中" : "已暂停"}</b>
+        </div>
+      )}
+      <p>
+        交易日收盘后检查，最早下一交易日开盘模拟成交。实测绑定本次锁定的代码和模型，后续修改草稿不会影响运行。
+      </p>
+      <p>
+        {bound
+          ? "沿用账户既有风控参数。"
+          : "默认单品种上限 80%，现金保留 5%，回撤 10% 暂停。"}{" "}
+        可在账户明细中查看风控与成交记录。
+      </p>
+      {(!allowed || msg || list.error || state.error || d?.message) && (
+        <p className="warning">
+          {msg ||
+            list.error ||
+            state.error ||
+            (!allowed ? "模拟实测需管理员授权" : d?.message)}
         </p>
-        <details className="explain">
-          <summary>回撤与信号 · {r.signals.length}</summary>
-          <Timeline
-            dates={dates}
-            lines={[{ name: "回撤 %", data: r.series.map((t) => t.dd * 100) }]}
-          />
-          <Grid
-            headers={["日期", "目标仓位"]}
-            rows={r.signals.map((s) => [s.d, JSON.stringify(s.target)])}
-          />
-        </details>
-        <details className="explain">
-          <summary>成交记录 · {r.orders.length}</summary>
-          <Trades rows={r.orders} />
-        </details>
-        <details className="explain">
-          <summary>运行日志</summary>
-          <pre translate="no">{r.logs.join("\n") || "—"}</pre>
-        </details>
-      </Panel>
-    </>
+      )}
+      {d?.active && !bound ? (
+        <p>此账户已有其他策略运行，请先在账户明细中暂停。</p>
+      ) : !id ? (
+        <button
+          className="primary"
+          disabled={!allowed || busy || !list.value}
+          onClick={() => submit("create")}
+        >
+          按回测参数开户
+        </button>
+      ) : (
+        d &&
+        a && (
+          <div className="hc-row">
+            {d.active ? (
+              <>
+                <button disabled={busy} onClick={() => submit("/sync")}>
+                  立即检查
+                </button>
+                <button disabled={busy} onClick={() => submit("/pause")}>
+                  暂停实测
+                </button>
+              </>
+            ) : (
+              <button
+                className="primary"
+                disabled={!allowed || busy || a.pending}
+                onClick={() => submit("")}
+              >
+                {a.pending
+                  ? "账户有待执行指令"
+                  : bound
+                    ? "恢复实测"
+                    : "确认启用模拟实测"}
+              </button>
+            )}
+            <button onClick={refresh}>刷新</button>
+          </div>
+        )
+      )}
+      {bound && d.events.length > 0 && (
+        <Grid
+          headers={["日期", "状态", "目标仓位"]}
+          rows={d.events
+            .filter(
+              (e) => e.config?.source === "python" && e.config.job === job.id,
+            )
+            .slice(0, 8)
+            .map((e) => [
+              e.day,
+              eventLabels[e.state] ?? e.state,
+              e.target
+                ? Object.entries(e.target)
+                    .map(([k, w]) => k + " " + pct(w))
+                    .join(" / ") || "现金"
+                : "—",
+            ])}
+        />
+      )}
+    </div>
   );
 }
 export function Permissions() {

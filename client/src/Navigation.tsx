@@ -100,6 +100,7 @@ export function Navigation({
     };
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") show("");
+      if ((e.target as HTMLElement)?.closest(".monaco-editor")) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         type("");
@@ -170,7 +171,7 @@ export function Navigation({
             </button>
             {open === "account" && (
               <div className="navpop profilemenu">
-                <small translate="no">{user.login}　·　v0.15.0</small>
+                <small translate="no">{user.login}　·　v0.16.0</small>
                 {!admin && (
                   <button
                     onClick={() => {
@@ -234,46 +235,48 @@ export function Navigation({
           </div>
         </div>
       </div>
-      <div className="contextbar">
-        <div className="skyinner">
-          <div
-            className="sectiontabs"
-            role="group"
-            aria-label={tr(current.area)}
-          >
-            {["admin", "settings"].includes(current.prefix) && (
-              <b>{tr(current.area)}</b>
-            )}
-            {[...new Set(group.map((r) => r.section))].map((section) => (
-              <button
-                key={section}
-                aria-pressed={section === current.section}
-                onClick={() => {
-                  const items = group.filter((r) => r.section === section);
-                  if (current.section === section) go(items[0].page);
-                  else pick(items);
-                }}
-              >
-                {tr(section)}
-              </button>
-            ))}
-          </div>
-          {options.length > 1 && (
-            <select
-              aria-label={tr("切换页面")}
-              value={current.page}
-              onChange={(e) => go(e.target.value)}
+      {current.prefix !== "research" && (
+        <div className="contextbar">
+          <div className="skyinner">
+            <div
+              className="sectiontabs"
+              role="group"
+              aria-label={tr(current.area)}
             >
-              {options.map((r) => (
-                <option key={r.page} value={r.page}>
-                  {tr(r.label)}
-                </option>
+              {["admin", "settings"].includes(current.prefix) && (
+                <b>{tr(current.area)}</b>
+              )}
+              {[...new Set(group.map((r) => r.section))].map((section) => (
+                <button
+                  key={section}
+                  aria-pressed={section === current.section}
+                  onClick={() => {
+                    const items = group.filter((r) => r.section === section);
+                    if (current.section === section) go(items[0].page);
+                    else pick(items);
+                  }}
+                >
+                  {tr(section)}
+                </button>
               ))}
-            </select>
-          )}
-          {children}
+            </div>
+            {options.length > 1 && (
+              <select
+                aria-label={tr("切换页面")}
+                value={current.page}
+                onChange={(e) => go(e.target.value)}
+              >
+                {options.map((r) => (
+                  <option key={r.page} value={r.page}>
+                    {tr(r.label)}
+                  </option>
+                ))}
+              </select>
+            )}
+            {children}
+          </div>
         </div>
-      </div>
+      )}
     </>
   );
 }

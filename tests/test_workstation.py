@@ -55,12 +55,16 @@ def test_isolated_projects(site, monkeypatch):
     v = publish(raw())
     body = plan(v)
     assert a.get(ADMIN).status_code == 403
-    assert m.get(ST).status_code == 403
+    assert m.get(ST).json() == []
+    assert m.get(ST + "/access").json()["python"] is True
+    assert not m.get(ST + "/access").json()["auto"]
+    assert m.get("/api/research/v1/datasets").is_success
     assert a.post(ST + "?run=true", json=body).status_code == 403
     saved = a.post(ST, json=body)
     assert saved.status_code == 200, saved.text
     uri = f"{ST}/{saved.json()['id']}"
     assert a.get(uri).json()["status"] == "saved"
+    assert m.get(uri).status_code == 404
     assert b.get(uri).status_code == 404
     assert b.get(ST).json() == []
     assert b.post(uri + "/test", json={}).status_code == 404
@@ -97,6 +101,7 @@ def test_real_wasi(site, monkeypatch):
     uri = f"{ST}/{r.json()['id']}"
     first = poll(a, uri)
     assert first["status"] == "validated", first["error"]
+    assert m.get(uri).status_code == 404
     assert b.get(uri).status_code == 404
     assert a.post(ST + "?run=true", json=body).status_code == 429
     val = first["report"]["validation"]
@@ -124,6 +129,8 @@ def test_real_wasi(site, monkeypatch):
         ).status_code
         == 200
     )
+    assert a.get(PAPER).json()[0]["strategy"] == {"job": last["id"], "active": True}
+    assert b.get(PAPER).json() == []
     assert a.post(url + "/sync", json={}).status_code == 200
     state = a.get(url).json()
     assert state["events"][0]["state"] == "locked", state
@@ -177,6 +184,7 @@ def book(site, monkeypatch, **kw):
     key = str(r.json()["id"])
     uri = "/api/automation/" + key
     assert a.post(uri, json={}).status_code == 403
+    assert m.get(uri).status_code == 403
     assert b.get(uri).status_code == 404
     assert b.post(uri + "/sync", json={}).status_code == 404
     grant(m, observe=True, auto=True)
@@ -309,3 +317,32 @@ def test_daily_builtin_model_uses_locked_personal_version(site, monkeypatch):
     assert state["config"]["frequency"] == spec["frequency"]
     assert sum(state["events"][0]["target"].values()) == pytest.approx(0.7)
     assert not a.get(f"{PAPER}/{key}").json()["ledger"]["pending"]
+
+
+@pytest.mark.skipif(not runner.available(), reason="WASI image is optional")
+def test_admin_validation_is_personal(site):
+    _, new = site
+    admin, other = new("admin"), new("alice")
+    result = admin.post(ST + "?run=true", json=plan(publish(raw())))
+    assert result.is_success, result.text
+    uri = ST + "/" + str(result.json()["id"])
+    assert other.get(uri).status_code == 404
+    assert poll(admin, uri)["status"] == "validated"
+    assert admin.get(PAPER).status_code == 403
+
+
+def test_draft_versions_and_owner_scoping(site):
+    _, new = site
+    a, b, m = map(new, ["alice", "bob", "admin"])
+    draft = plan(publish(raw())) | {"project": "draft_personal_1"}
+    url = ST + "/drafts"
+    assert a.put(url + "?revision=0", json=draft).json() == {"revision": 1}
+    assert a.put(url + "?revision=0", json=draft).status_code == 409
+    assert b.get(url).json() == m.get(url).json() == []
+    assert b.delete(url + "/draft_personal_1?revision=1").status_code == 409
+    saved = a.post(ST, json=draft).json()["id"]
+    assert a.put(url + "?revision=1", json=draft | {"source": "# new"}).is_success
+    assert a.get(url).json()[0]["plan"]["source"] == "# new"
+    assert a.delete(url + "/draft_personal_1?revision=2").is_success
+    assert a.get(url).json() == []
+    assert a.get(ST + "/" + str(saved)).json()["plan"]["source"] == SOURCE

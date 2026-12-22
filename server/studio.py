@@ -4,9 +4,10 @@ import asyncio
 import logging
 from threading import Lock
 from time import time
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import Field, ValidationError
+from pydantic import Field, StringConstraints, ValidationError
 from sqlalchemy import JSON, Column, Integer, String, Table, func, select, update
 
 from . import accounts, store
@@ -23,6 +24,15 @@ grants = Table(
     store.schema,
     Column("owner", String, primary_key=True),
     Column("settings", JSON, nullable=False),
+)
+drafts = Table(
+    "strategy_drafts",
+    store.schema,
+    Column("owner", String, primary_key=True),
+    Column("project", String, primary_key=True),
+    Column("revision", Integer, nullable=False),
+    Column("updated", String, nullable=False),
+    Column("plan", JSON, nullable=False),
 )
 versions = Table(
     "strategy_versions",
@@ -56,13 +66,14 @@ class Grant(Input):
 
 def rights(db, uid):
     value = db.scalar(select(grants.c.settings).where(grants.c.owner == uid))
-    if (
-        not value
-        and not accounts.PUBLIC
-        and db.scalar(select(accounts.users.c.role).where(accounts.users.c.uid == uid))
-        == "both"
-    ):
-        return Rights(python=True, observe=True, auto=True)
+    if not value:
+        role = db.scalar(
+            select(accounts.users.c.role).where(accounts.users.c.uid == uid)
+        )
+        if role == "both" and not accounts.PUBLIC:
+            return Rights(python=True, observe=True, auto=True)
+        if role in ("admin", "both"):
+            return Rights(python=True)
     return Rights.model_validate(value or {})
 
 
@@ -164,6 +175,64 @@ def find(db, uid, ident):
     return row
 
 
+class Draft(runner.Plan):
+    project: str = Field(pattern=r"^[a-zA-Z0-9_-]{10,64}$")
+    source: Annotated[str, StringConstraints(strip_whitespace=False, max_length=32768)]
+
+
+@router.get("/studio/drafts")
+def my_drafts(request: Request):
+    with store.engine.connect() as db:
+        return [
+            {"revision": r.revision, "updated": r.updated, "plan": r.plan}
+            for r in db.execute(
+                select(drafts)
+                .where(drafts.c.owner == request.state.user)
+                .order_by(drafts.c.updated.desc())
+            )
+        ]
+
+
+@router.put("/studio/drafts")
+def autosave(body: Draft, revision: int, request: Request):
+    uid = request.state.user
+    with mutations, store.engine.begin() as db:
+        owned = drafts.c.owner == uid
+        key = owned & (drafts.c.project == body.project)
+        previous = db.scalar(select(drafts.c.revision).where(key))
+        if revision != (previous or 0):
+            raise HTTPException(409, "草稿在其他窗口已更改，请另存为新策略")
+        values = {
+            "plan": body.model_dump(mode="json"),
+            "updated": accounts.now(),
+            "revision": revision + 1,
+        }
+        if previous:
+            db.execute(update(drafts).where(key).values(**values))
+        else:
+            if db.scalar(select(func.count()).select_from(drafts).where(owned)) >= 100:
+                raise HTTPException(429, "草稿已达上限，请先删除无用草稿")
+            db.execute(
+                drafts.insert().values(owner=uid, project=body.project, **values)
+            )
+        return {"revision": revision + 1}
+
+
+@router.delete("/studio/drafts/{project}")
+def discard(project: str, revision: int, request: Request):
+    with mutations, store.engine.begin() as db:
+        result = db.execute(
+            drafts.delete().where(
+                drafts.c.owner == request.state.user,
+                drafts.c.project == project,
+                drafts.c.revision == revision,
+            )
+        )
+        if not result.rowcount:
+            raise HTTPException(409, "草稿不存在或已更改")
+    return {"ok": True}
+
+
 @router.get("/studio")
 def listing(request: Request):
     with store.engine.connect() as db:
@@ -171,6 +240,7 @@ def listing(request: Request):
             {
                 "id": r.id,
                 "name": r.plan["name"],
+                "project": r.plan.get("project"),
                 "status": r.status,
                 "created": r.created,
                 "symbol": r.plan["symbol"],
@@ -186,7 +256,7 @@ def listing(request: Request):
                 )
                 .where(versions.c.owner == request.state.user)
                 .order_by(versions.c.id.desc())
-                .limit(150)
+                .limit(1000)
             )
         ]
 
@@ -224,6 +294,8 @@ def quota(db, uid):
 
 @router.post("/studio")
 def save(body: runner.Plan, request: Request, run: bool = False):
+    if not body.source.strip():
+        raise HTTPException(422, "请先填写策略代码")
     uid = request.state.user
     with store.engine.connect() as db:
         if run:

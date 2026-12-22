@@ -103,10 +103,18 @@ def enter(a, cmd, quotes, day):
     side = 1 if cmd["action"] == "long" else -1
     px = q["ask" if side > 0 else "bid"]
     cfg = a["config"]
-    terms = cmd["terms"]
+    fixed = "lotSize" in cfg
+    if fixed:
+        # Only the stored book can supply account terms. Historical exercises
+        # have a separate sizing and liquidation contract.
+        if not cmd.get("lots") or "terms" in cmd:
+            raise ValueError("固定杠杆账户必须按手数下单")
+        terms = {"leverage": cfg["leverage"], "stop": cmd["stop"], "take": cmd["take"]}
+    else:
+        terms = cmd["terms"]
+        if terms["leverage"] > cfg["maxLeverage"]:
+            raise ValueError("超过账户杠杆上限")
     lev = terms["leverage"]
-    if lev > cfg["maxLeverage"]:
-        raise ValueError("超过账户杠杆上限")
     # Size the base amount from a fixed entry notional in the account currency.
     unit = (
         1.0
@@ -114,7 +122,7 @@ def enter(a, cmd, quotes, day):
         else px * rate(quotes, symbol[4:], cfg["currency"], True)
     )
     if cmd.get("lots"):
-        units = cmd["lots"] * 100000
+        units = cmd["lots"] * cfg.get("lotSize", 100000)
         nominal = money(units * unit)
         margin = money(nominal / lev)
     else:
@@ -144,7 +152,11 @@ def enter(a, cmd, quotes, day):
     }
     mark(p, cfg, quotes, day)
     a["positions"].append(p)
-    if totals(a)["ratio"] <= cfg["liquidation"]:
+    state = totals(a)
+    if fixed and state["free"] < 0:
+        a["positions"].pop()
+        raise ValueError("计入点差和费用后可用保证金不足")
+    if not fixed and state["ratio"] <= cfg["liquidation"]:
         a["positions"].pop()
         raise ValueError("交易成本过高，开仓将触及强平线")
     a["serial"] = p["ticket"]
@@ -192,9 +204,17 @@ def risk(a, quotes, day, symbol, gap=False):
         if not p["stale"]:
             mark(p, a["config"], quotes, day)
     if not any(p["stale"] for p in a["positions"]):
-        while a["positions"] and totals(a)["ratio"] <= a["config"]["liquidation"]:
-            worst = min(a["positions"], key=lambda p: p["floatPnl"])
-            rows.append(leave(a, worst, quotes, day, "强制平仓"))
+        if "lotSize" in a["config"]:
+            # One complete, fresh valuation. The ledger commits every fill
+            # and the closed book together, including any negative balance.
+            if totals(a)["equity"] <= 0:
+                for p in list(a["positions"]):
+                    rows.append(leave(a, p, quotes, day, "强制平仓"))
+                return rows
+        else:
+            while a["positions"] and totals(a)["ratio"] <= a["config"]["liquidation"]:
+                worst = min(a["positions"], key=lambda p: p["floatPnl"])
+                rows.append(leave(a, worst, quotes, day, "强制平仓"))
     for p in list(a["positions"]):
         if p["symbol"] != symbol or p["stale"]:
             continue

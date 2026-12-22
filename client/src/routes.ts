@@ -46,21 +46,10 @@ const definitions = [
       ["portfolio", "组合风险", "组合压力"],
       ["bonds", "债券库"],
       ["compare", "ETF 研究", "ETF 对比"],
+      ["rules", "ETF 回测", "ETF 规则回测"],
     ],
   ],
-  ["research", "策略研究", "策略项目", [["studio", "代码策略", "Python 策略"]]],
-  [
-    "research",
-    "策略研究",
-    "内置策略",
-    [
-      ["rules", "ETF 回测", "规则回测"],
-      ["models", "模型实验"],
-      ["reports", "实验记录"],
-    ],
-  ],
-  ["research", "策略研究", "数据与因子", [["factors", "数据与因子"]]],
-  ["research", "策略研究", "研究 API", [["api", "研究 API"]]],
+  ["research", "策略研究", "我的策略", [["studio", "代码策略", "Python 策略"]]],
   [
     "trade",
     "模拟交易",
@@ -125,7 +114,7 @@ export const navigation = (role: Session["role"]) =>
   role === "admin"
     ? [
         ...routes.filter((r) => r.prefix === "admin"),
-        ...routes.filter((r) => r.page === "数据源"),
+        ...routes.filter((r) => ["数据源", "代码策略"].includes(r.page)),
       ]
     : routes.filter((r) => role === "both" || r.prefix !== "admin");
 export const readRoute = (list: Route[], hash = location.hash) =>

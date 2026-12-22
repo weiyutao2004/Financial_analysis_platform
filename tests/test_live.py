@@ -17,7 +17,7 @@ PAIR = "EUR_USD"
 ID = "101-001-0000000-001"
 INFO = {PAIR: {"digits": 5, "pip": 0.0001}}
 URL = "/api/live"
-TERMS = {"leverage": 5, "allocation": 20}
+TERMS = {"lots": 0.1}
 
 
 @pytest.fixture
@@ -55,7 +55,10 @@ def tick(fixture, seconds, bid=1.0998, ask=1.1, active=True):
 
 
 def create(c, **params):
-    r = c.post(URL + "/accounts", json=dict(symbol=PAIR, initial=11000, **params))
+    r = c.post(
+        URL + "/accounts",
+        json={"symbol": PAIR, "initial": 11000, "leverage": 5} | params,
+    )
     assert r.status_code == 200
     return r.json()["id"]
 
@@ -63,7 +66,7 @@ def create(c, **params):
 def send(c, action="long", version=1, status=200, ident=1, terms=None):
     resp = c.post(
         f"{URL}/accounts/{ident}",
-        json={"action": action, "version": version, "terms": terms or TERMS},
+        json={"action": action, "version": version, **TERMS, **(terms or {})},
     )
     assert resp.status_code == status, resp.text
 
@@ -237,7 +240,7 @@ def test_short_uses_bid_and_ask(fixture):
     [
         (dict(TERMS, stop=0.1), 1.0989, "止损"),
         (dict(TERMS, take=0.1), 1.1011, "止盈"),
-        ({"leverage": 20, "allocation": 100, "stop": 1}, 1.06, "强制平仓"),
+        ({"lots": 0.45, "stop": 1}, 0.85, "强制平仓"),
     ],
 )
 def test_intraminute_reversal_never_undoes_close(fixture, terms, level, why):
@@ -434,3 +437,81 @@ def test_hidden_setup_roundtrip_and_permissions(monkeypatch, capsys):
         oanda.CONFIG.chmod(0o644)
         with pytest.raises(oanda.FeedError, match="chmod"):
             oanda.settings()
+
+
+@pytest.mark.parametrize("delta", [0.02, 0, -0.02, -300])
+def test_fixed_lots_stop_out_only_on_nonpositive_equity(fixture, delta):
+    c, f, _ = fixture
+    for bad in (
+        {"leverage": 501},
+        {"leverage": 0},
+        {"lotSize": 0},
+        {"liquidation": 25},
+    ):
+        assert (
+            c.post(URL + "/accounts", json={"symbol": PAIR, **bad}).status_code == 422
+        )
+    create(c, leverage=500, lotSize=10000)
+    tick(fixture, 0)
+    for arg in (
+        {"lots": 0.001},
+        {"terms": {"leverage": 10}},
+        {"allocation": 1},
+        {"lotSize": 1000},
+    ):
+        send(c, terms=arg, status=422)
+    send(c, terms={"lots": 10})
+    tick(fixture, 1)
+    a = account(c)
+    assert a["margin"] == 220 and a["position"]["leverage"] == 500
+    assert a["equity"] == 10980
+    send(c, version=2, terms={"lots": 10})
+    tick(fixture, 2)
+    send(c, version=3)
+    px = 1.10 - (11000 - delta) / 200000
+    tick(fixture, 3, px, px + 0.0001)
+    s = account(c)
+    assert s["equity"] == delta
+    assert not s["pending"]
+    if s["equity"] > 0:
+        assert s["free"] < 0 and len(s["positions"]) == 2
+        send(c, version=3, status=409)
+    else:
+        assert s["positions"] == [] and s["balance"] == s["equity"]
+        f.ledger = intraday.Ledger()
+        tick(fixture, 4)
+        rows = c.get(URL + "/accounts/1/trades").json()
+        assert len(rows) == 2 and all(r["reason"] == "强制平仓" for r in rows)
+
+
+def test_margin_after_costs_and_last_cent(fixture):
+    c, f, _ = fixture
+    create(c, leverage=10)
+    tick(fixture, 0)
+    send(c, terms={"lots": 1})
+    tick(fixture, 1)
+    assert not account(c)["positions"] and "保证金" in account(c)["message"]
+    send(c, terms={"lots": 0.5})
+    tick(fixture, 2)
+    tick(fixture, 3, 0.8800002, 0.8801)
+    assert account(c)["equity"] == 0.01 and account(c)["margin"] == 5500
+    f.ledger = intraday.Ledger()
+    tick(fixture, 4, 0.8799998, 0.8801)
+    assert account(c)["balance"] == -0.01 and not account(c)["positions"]
+
+
+def test_partial_close_fee_can_force_exit_on_same_quote(fixture):
+    c, _, _ = fixture
+    create(c, leverage=100, fee=1)
+    tick(fixture, 0)
+    send(c, terms={"lots": 1})
+    tick(fixture, 1)
+    tick(fixture, 2, 0.99003, 0.9901)
+    assert account(c)["equity"] == 1
+    send(c, "close", version=2, terms={"percent": 50})
+    tick(fixture, 3, 0.99003, 0.9901)
+    state = account(c)
+    assert state["balance"] == 0 and not state["positions"]
+    fills = c.get(URL + "/accounts/1/trades").json()
+    assert [r["reason"] for r in fills] == ["强制平仓", "手动平仓"]
+    assert fills[0]["end"] == fills[1]["end"]

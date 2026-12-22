@@ -208,14 +208,12 @@
 .terminal .card {
   box-shadow: 0 1px 3px #172b4304;
 }
-.watchdesk,
-.codegrid {
+.watchdesk {
   display: grid;
   grid-template-columns: minmax(300px, 26%) minmax(0, 1fr);
   gap: 16px;
 }
-.watchdesk > .panel,
-.codegrid > .panel {
+.watchdesk > .panel {
   min-width: 0;
 }
 .watchdesk .desk-quote strong {
@@ -275,32 +273,7 @@
   border-left-color: #0b9884;
   color: #007560;
 }
-.codegrid {
-  grid-template-columns: minmax(0, 1fr) minmax(340px, 32%);
-}
-.codegrid h2 input {
-  min-width: 0;
-  width: 100%;
-  padding: 7px 10px;
-  font-size: 15px;
-}
-.codegrid .et-fields {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.codegrid label,
-.codegrid input,
-.codegrid select {
-  min-width: 0;
-  width: 100%;
-}
-.editorframe {
-  border-radius: 9px;
-  overflow: hidden;
-  background: #132d41;
-  border: 1px solid #1a3f54;
-}
-.editorframe textarea,
-.terminal .et pre {
+.terminal .et:not(.studio) pre {
   width: 100%;
   background: #112838;
   color: #d4ede6;
@@ -314,14 +287,7 @@
   overflow: auto;
   border: 0;
 }
-.editorframe textarea {
-  resize: vertical;
-  min-height: 380px;
-  height: 45vh;
-  outline-offset: -2px;
-  display: block;
-}
-.terminal .et pre {
+.terminal .et:not(.studio) pre {
   max-height: 400px;
   font-size: 13px;
   border-radius: 8px;
@@ -376,8 +342,7 @@
     height: 44px;
     flex: 1 0 auto;
   }
-  .watchdesk,
-  .codegrid {
+  .watchdesk {
     grid-template-columns: minmax(0, 1fr);
   }
   .watchlist {
@@ -442,8 +407,5 @@
   }
   .terminal .et .panel-top {
     gap: 8px;
-  }
-  .codegrid .et-fields {
-    grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
   }
 }

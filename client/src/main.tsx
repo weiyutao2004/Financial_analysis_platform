@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { EtfDesk, etfPages } from "./EtfDesk";
 import { EtfAdmin } from "./EtfAdmin";
-import { ResearchLab, labPages } from "./ResearchLab";
+
 import { EtfPaper } from "./EtfPaper";
 import { Credit } from "./Credit";
 import { Workbench, FxMarket, dollarEuro, yuanDollar } from "./FxMarket";
@@ -266,15 +266,18 @@ function App({
   const index = active === "账户总览";
   const standalone = studio || index || active === "模型设置";
   const etf = etfPages.includes(active);
-  const lab = labPages.includes(active),
-    paper = active === "ETF 模拟盘" || active === "ETF 回放";
+  const paper = active === "ETF 模拟盘" || active === "ETF 回放";
   const live = active === "盘中模拟";
   const training = replays.includes(active);
   const newer = !!(market && latest && latest.id > market.id);
   const old = market && (newer || market.id !== market.versions[0].id);
   const props = { book, save, edit, notify };
   return (
-    <div className="workspace terminal">
+    <div
+      className={
+        "workspace terminal" + (studio ? " coding" : live ? " dealing" : "")
+      }
+    >
       <Navigation
         {...{ tools, user, go, quote, history, current, list }}
         etf={(code) => {
@@ -282,8 +285,8 @@ function App({
           go("债券 ETF");
         }}
       >
-        {adminPage || training || lab || paper || standalone ? null : live ? (
-          <span className="muted">OANDA Practice · 独立行情</span>
+        {adminPage || training || paper || standalone ? null : live ? (
+          <span className="muted fx-extra">OANDA Practice</span>
         ) : (
           <div className="tools snapshot-tools">
             {follows && (
@@ -348,16 +351,22 @@ function App({
                   if (market) research({ topic: "bonds", pair, text });
                   else notify("请先读取利率快照");
                 }}
-                deploy={(version, symbols, costs) => {
+                admin={user.role === "admin"}
+                account={(id) => {
+                  pickAccount({ id, page: "ETF 模拟盘" });
+                  go("ETF 模拟盘");
+                }}
+                legacy={({ id, config }) => {
                   pickAccount({
                     page: "ETF 模拟盘",
                     id: 0,
-                    version,
-                    symbols,
-                    costs,
+                    model: id,
+                    symbols: [config.symbol, config.benchmark],
+                    costs: costsOf(config),
                   });
                   go("ETF 模拟盘");
                 }}
+                template={(config) => openProject({ config })}
               />
             </Activity>
           )}
@@ -372,28 +381,6 @@ function App({
             />
           )}
           {active === "ETF 数据维护" && <EtfAdmin />}
-          {(lab || history.some((v) => labPages.includes(v))) && (
-            <Activity mode={lab ? "visible" : "hidden"}>
-              <ResearchLab
-                page={active}
-                go={go}
-                template={(config) => {
-                  openProject({ config });
-                  go("代码策略");
-                }}
-                deploy={({ id, config }) => {
-                  pickAccount({
-                    page: "ETF 模拟盘",
-                    id: 0,
-                    model: id,
-                    symbols: [config.symbol, config.benchmark],
-                    costs: costsOf(config),
-                  });
-                  go("ETF 模拟盘");
-                }}
-              />
-            </Activity>
-          )}
           {paper && (
             <EtfPaper
               mode={active === "ETF 回放" ? "replay" : "daily"}
@@ -454,7 +441,6 @@ function App({
           )}
           {!standalone &&
             newer &&
-            !lab &&
             !paper &&
             !training &&
             !live &&
@@ -467,7 +453,6 @@ function App({
           {!standalone &&
             !training &&
             !etf &&
-            !lab &&
             !paper &&
             !live &&
             !adminPage &&
@@ -484,7 +469,6 @@ function App({
           {market &&
             !standalone &&
             !etf &&
-            !lab &&
             !paper &&
             !training &&
             !adminPage &&
@@ -503,7 +487,6 @@ function App({
                   (following.includes(page) ? latest : selected) ?? latest!;
                 if (
                   etfPages.includes(page) ||
-                  labPages.includes(page) ||
                   [
                     "ETF 模拟盘",
                     "ETF 回放",
@@ -723,7 +706,6 @@ function App({
               })}
             </div>
           ) : standalone ||
-            lab ||
             paper ||
             etf ||
             live ||

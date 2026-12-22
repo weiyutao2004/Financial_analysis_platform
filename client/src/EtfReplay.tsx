@@ -267,174 +267,184 @@ export function EtfReplay({ obj, codes, m, persist, saved }: Props) {
           {numberBox("frequency", "调仓间隔 / 交易日", 1)}
           {numberBox("stop", "回撤清仓 % · 0 关闭")}
         </div>
-        <div className="et-row">
-          <b>目标权重 %</b>
-          <select
-            disabled={weights.length >= 8}
-            value=""
-            onChange={(e) =>
-              edit({ weights: { ...p.weights, [e.target.value]: 0 } })
-            }
-          >
-            <option value="" disabled>
-              ＋ 添加标的
-            </option>
-            {productOptions(obj)}
-          </select>
-          <button
-            onClick={() =>
-              edit({
-                weights: Object.fromEntries(
-                  codes.map((c) => [c, Math.floor(10000 / codes.length) / 100]),
-                ),
-              })
-            }
-          >
-            对比组等权
-          </button>
-          <span>
-            合计 {fmt(Object.values(p.weights).reduce((s, v) => s + v, 0))}%
-          </span>
-        </div>
-        <div className="et-fields">
-          {weights.map((c) => (
-            <div key={c} className="et-weight">
-              <Field
-                title={c + " · " + obj.catalog[c].name}
-                min={0}
-                max={100}
-                value={p.weights[c]}
-                onChange={(v) => edit({ weights: { ...p.weights, [c]: v } })}
-              />
-              <button
-                disabled={weights.length === 1}
-                onClick={() => {
-                  const w = { ...p.weights };
-                  delete w[c];
-                  edit({ weights: w });
-                }}
-              >
-                ×
-              </button>
-            </div>
-          ))}
-        </div>
-        {custom ? (
-          <>
-            <div className="et-fields">
-              <label>
-                利率或利差
-                <select
-                  value={
-                    p.rule === "slope"
-                      ? "Slope"
-                      : p.rule === "spread"
-                        ? "AAA-G"
-                        : p.factor
-                  }
-                  disabled={["slope", "spread"].includes(p.rule)}
-                  onChange={(e) => edit({ factor: e.target.value })}
-                >
-                  {factorOptions()}
-                </select>
-              </label>
-              <label>
-                与均线比较
-                <select
-                  value={p.compare}
-                  onChange={(e) => edit({ compare: e.target.value })}
-                >
-                  <option value="below">低于均线</option>
-                  <option value="above">高于均线</option>
-                  <option value="any">不限制</option>
-                </select>
-              </label>
-              {numberBox("lookback", "均线期数", 2)}
-              {numberBox("change", "变化期数", 1)}
-              <label>
-                变化条件
-                <select
-                  value={p.operator}
-                  onChange={(e) => edit({ operator: e.target.value })}
-                >
-                  <option value="lt">小于阈值</option>
-                  <option value="gt">大于阈值</option>
-                </select>
-              </label>
-              {numberBox("threshold", "变化阈值 bp", -2000)}
-              {numberBox("delay", "曲线滞后交易日", 1)}
-              <label>
-                条件不满足时
-                <select
-                  value={p.defensive}
-                  onChange={(e) => edit({ defensive: e.target.value })}
-                >
-                  <option value="">转现金</option>
-                  {productOptions(obj)}
-                </select>
-              </label>
-            </div>
-            <p>
-              均线与变化条件同时满足才采用目标权重，未满足时同等比例转入防御资产。预热或缺少曲线时不下单。曲线按设置滞后，历史修订风险仍存在。
-            </p>
-          </>
-        ) : p.rule === "fixed" ? (
-          <p>按设定频率恢复固定权重。未分配资金留现金。</p>
-        ) : (
-          <>
-            <div className="et-row">{numberBox("lookback", "排名窗口", 2)}</div>
-            <p>
-              按正权重合计买入过去窗口内平均成交额或含息涨幅最高的单只基金。流动性策略限同一跟踪指数。
-            </p>
-          </>
-        )}
-        <div className="et-fields">
-          <DateBox
-            title="买入起日"
-            value={p.start}
-            change={(start) => edit({ start })}
-          />
-          <DateBox
-            title="回测截止"
-            value={p.end}
-            change={(end) => edit({ end })}
-          />
-          <DateBox
-            title="留出检验起日"
-            value={p.testFrom}
-            change={(testFrom) => edit({ testFrom })}
-          />
-        </div>
-        <p>
-          共同区间 {span.join(" — ")} · 留空使用全部 ·
-          最新目录仅作手动选品，存在幸存者偏差。
-        </p>
-        {span[1] && (
+        <details>
+          <summary>目标权重与信号条件</summary>
           <div className="et-row">
-            {[90, 180, 365].map((days) => (
-              <button
-                key={days}
-                onClick={() => {
-                  const d = new Date(
-                    Date.parse(span[1]) - (days - 1) * 86400000,
-                  )
-                    .toISOString()
-                    .slice(0, 10);
-                  edit({
-                    start: d > span[0] ? d : span[0],
-                    end: span[1],
-                    testFrom: "",
-                  });
-                }}
-              >
-                近 {days} 天
-              </button>
-            ))}
-            <button onClick={() => edit({ start: "", end: "", testFrom: "" })}>
-              全部
+            <b>目标权重 %</b>
+            <select
+              disabled={weights.length >= 8}
+              value=""
+              onChange={(e) =>
+                edit({ weights: { ...p.weights, [e.target.value]: 0 } })
+              }
+            >
+              <option value="" disabled>
+                ＋ 添加标的
+              </option>
+              {productOptions(obj)}
+            </select>
+            <button
+              onClick={() =>
+                edit({
+                  weights: Object.fromEntries(
+                    codes.map((c) => [
+                      c,
+                      Math.floor(10000 / codes.length) / 100,
+                    ]),
+                  ),
+                })
+              }
+            >
+              对比组等权
             </button>
+            <span>
+              合计 {fmt(Object.values(p.weights).reduce((s, v) => s + v, 0))}%
+            </span>
           </div>
-        )}
+          <div className="et-fields">
+            {weights.map((c) => (
+              <div key={c} className="et-weight">
+                <Field
+                  title={c + " · " + obj.catalog[c].name}
+                  min={0}
+                  max={100}
+                  value={p.weights[c]}
+                  onChange={(v) => edit({ weights: { ...p.weights, [c]: v } })}
+                />
+                <button
+                  disabled={weights.length === 1}
+                  onClick={() => {
+                    const w = { ...p.weights };
+                    delete w[c];
+                    edit({ weights: w });
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+          {custom ? (
+            <>
+              <div className="et-fields">
+                <label>
+                  利率或利差
+                  <select
+                    value={
+                      p.rule === "slope"
+                        ? "Slope"
+                        : p.rule === "spread"
+                          ? "AAA-G"
+                          : p.factor
+                    }
+                    disabled={["slope", "spread"].includes(p.rule)}
+                    onChange={(e) => edit({ factor: e.target.value })}
+                  >
+                    {factorOptions()}
+                  </select>
+                </label>
+                <label>
+                  与均线比较
+                  <select
+                    value={p.compare}
+                    onChange={(e) => edit({ compare: e.target.value })}
+                  >
+                    <option value="below">低于均线</option>
+                    <option value="above">高于均线</option>
+                    <option value="any">不限制</option>
+                  </select>
+                </label>
+                {numberBox("lookback", "均线期数", 2)}
+                {numberBox("change", "变化期数", 1)}
+                <label>
+                  变化条件
+                  <select
+                    value={p.operator}
+                    onChange={(e) => edit({ operator: e.target.value })}
+                  >
+                    <option value="lt">小于阈值</option>
+                    <option value="gt">大于阈值</option>
+                  </select>
+                </label>
+                {numberBox("threshold", "变化阈值 bp", -2000)}
+                {numberBox("delay", "曲线滞后交易日", 1)}
+                <label>
+                  条件不满足时
+                  <select
+                    value={p.defensive}
+                    onChange={(e) => edit({ defensive: e.target.value })}
+                  >
+                    <option value="">转现金</option>
+                    {productOptions(obj)}
+                  </select>
+                </label>
+              </div>
+              <p>
+                均线与变化条件同时满足才采用目标权重，未满足时同等比例转入防御资产。预热或缺少曲线时不下单。曲线按设置滞后，历史修订风险仍存在。
+              </p>
+            </>
+          ) : p.rule === "fixed" ? (
+            <p>按设定频率恢复固定权重。未分配资金留现金。</p>
+          ) : (
+            <>
+              <div className="et-row">
+                {numberBox("lookback", "排名窗口", 2)}
+              </div>
+              <p>
+                按正权重合计买入过去窗口内平均成交额或含息涨幅最高的单只基金。流动性策略限同一跟踪指数。
+              </p>
+            </>
+          )}
+          <div className="et-fields">
+            <DateBox
+              title="买入起日"
+              value={p.start}
+              change={(start) => edit({ start })}
+            />
+            <DateBox
+              title="回测截止"
+              value={p.end}
+              change={(end) => edit({ end })}
+            />
+            <DateBox
+              title="留出检验起日"
+              value={p.testFrom}
+              change={(testFrom) => edit({ testFrom })}
+            />
+          </div>
+          <p>
+            共同区间 {span.join(" — ")} · 留空使用全部 ·
+            最新目录仅作手动选品，存在幸存者偏差。
+          </p>
+          {span[1] && (
+            <div className="et-row">
+              {[90, 180, 365].map((days) => (
+                <button
+                  key={days}
+                  onClick={() => {
+                    const d = new Date(
+                      Date.parse(span[1]) - (days - 1) * 86400000,
+                    )
+                      .toISOString()
+                      .slice(0, 10);
+                    edit({
+                      start: d > span[0] ? d : span[0],
+                      end: span[1],
+                      testFrom: "",
+                    });
+                  }}
+                >
+                  近 {days} 天
+                </button>
+              ))}
+              <button
+                onClick={() => edit({ start: "", end: "", testFrom: "" })}
+              >
+                全部
+              </button>
+            </div>
+          )}
+        </details>
         <details>
           <summary>成交成本与流动性限制</summary>
           <div className="et-fields">

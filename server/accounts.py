@@ -648,6 +648,7 @@ def purge(feed):
             for table in (
                 ledgers,
                 studio.grants,
+                studio.drafts,
                 studio.versions,
                 automation.deployments,
                 automation.events,

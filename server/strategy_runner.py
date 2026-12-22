@@ -9,9 +9,9 @@ import subprocess
 import sys
 from datetime import date, timedelta
 from time import monotonic
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, StringConstraints, model_validator
 
 from . import etf_features as ft
 from .analytics import Input
@@ -22,9 +22,12 @@ from .install_runtime import RUNTIME, command
 
 
 class Plan(Selection):
+    project: str | None = Field(None, pattern=r"^[a-zA-Z0-9_-]{10,64}$")
     archive: Literal[False] = False
     name: str = Field(min_length=1, max_length=60)
-    source: str = Field(min_length=1, max_length=32768)
+    source: Annotated[
+        str, StringConstraints(strip_whitespace=False, min_length=1, max_length=32768)
+    ]
     symbol: str
     benchmark: str
     trainFrom: date
@@ -174,7 +177,9 @@ class Sandbox:
 
 def configuration(plan, spec):
     return ft.Experiment(
-        **plan.model_dump(exclude={"source", "start", "end", "testFrom", "trainFrom"}),
+        **plan.model_dump(
+            exclude={"project", "source", "start", "end", "testFrom", "trainFrom"}
+        ),
         train={"start": plan.trainFrom, "end": plan.start - timedelta(days=1)},
         validation={"start": plan.start, "end": plan.testFrom - timedelta(days=1)},
         test={"start": plan.testFrom, "end": plan.end},

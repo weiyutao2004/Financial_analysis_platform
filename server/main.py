@@ -173,10 +173,13 @@ def authorize(request):
         if (
             item["role"] == "admin"
             and not admin
+            and not path.startswith("/api/studio/")
             and path
             not in (
                 "/api/market",
                 "/api/market/latest",
+                "/api/studio",
+                "/api/research/v1/datasets",
                 "/api/session/check",
                 "/api/logout",
                 "/api/preferences",

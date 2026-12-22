@@ -104,7 +104,7 @@ def prices(feed, monkeypatch):
 
 
 def book(c, **cfg):
-    res = c.post("/api/live/accounts", json={"currency": "USD", **cfg})
+    res = c.post("/api/live/accounts", json={"currency": "USD", "leverage": 10, **cfg})
     assert res.is_success, res.text
     return res.json()["id"]
 
@@ -118,7 +118,7 @@ def order(c, action, symbol, version=1, expected=200, ident=1, **kw):
         "symbol": symbol,
         "action": action,
         "version": version,
-        "terms": {"leverage": 10},
+        "lots": 0.10,
         **kw,
     }
     res = c.post("/api/live/accounts/" + str(ident), json=data)
@@ -169,9 +169,9 @@ def test_cross_rates_missing_routes_and_stale_legs(site, monkeypatch):
     host, new = site
     a = new("alice")
     tick = prices(host.app.state.feed, monkeypatch)
-    book(a, maxLeverage=10, initial=2000)
+    book(a, leverage=10, initial=2000)
     order(a, "long", "AUD_CAD", expected=409)
-    order(a, "long", "EUR_GBP", expected=409, terms={"leverage": 12})
+    order(a, "long", "EUR_GBP", expected=422, terms={"leverage": 12})
     order(a, "long", "EUR_GBP", lots=0.1)
     tick("EUR_GBP", 0.8500, 0.8502)
     s = state(a)
@@ -213,10 +213,27 @@ def test_liquidate_worst_position_first(site, monkeypatch):
     host, new = site
     a = new("alice")
     tick = prices(host.app.state.feed, monkeypatch)
-    book(a, initial=10000, liquidation=60)
-    for version, symbol, level in [(1, "EUR_USD", 1.1), (2, "GBP_USD", 1.25)]:
-        order(a, "long", symbol, version, terms={"allocation": 45, "leverage": 20})
+    # Load a book created under the old per-order risk policy.
+    book(a, initial=10000)
+    f = host.app.state.feed
+    _, old = f.ledger.books[1]
+    old["config"].pop("lotSize")
+    old["config"].pop("leverage")
+    old["config"].update(maxLeverage=100, liquidation=60)
+    for symbol, level in [("EUR_USD", 1.1), ("GBP_USD", 1.25)]:
         tick(symbol, level, level)
+        _, old = f.ledger.books[1]
+        portfolio.enter(
+            old,
+            {
+                "symbol": symbol,
+                "action": "long",
+                "terms": {"allocation": 45, "leverage": 20, "stop": 0, "take": 0},
+            },
+            f.quotes,
+            f.quotes[symbol]["time"],
+        )
+    order(a, "long", "EUR_USD", 3, 409)
     tick("EUR_USD", 1.04, 1.0402)
     s = state(a)
     assert s["balance"] == 5090.91 and s["margin"] == 4500
@@ -526,3 +543,29 @@ def test_claim_disables_previous_legacy_credentials(site, monkeypatch):
         accounts.create(db, accounts.Login(login="adopted", password=PWD), claim="old")
     assert host.get("/api/book", auth=("old", PWD)).status_code == 401
     assert new("adopted").get("/api/book").status_code == 200
+
+
+def test_fixed_multi_pair_stopout_waits_for_fresh_marks_across_restart(
+    site, monkeypatch
+):
+    host, new = site
+    a = new("alice")
+    feed = host.app.state.feed
+    tick = prices(feed, monkeypatch)
+    book(a, leverage=500, initial=1000, lotSize=10000)
+    order(a, "long", "EUR_USD", lots=1)
+    tick("EUR_USD", 1.1, 1.1)
+    order(a, "short", "GBP_USD", 2, lots=1)
+    tick("GBP_USD", 1.25, 1.25)
+    tick("EUR_USD", 1.001, 1.001)
+    s = state(a)
+    assert s["equity"] == 10 and s["free"] < 0 and len(s["positions"]) == 2
+    tick("EUR_USD", 0.99, 0.99, 6)
+    assert state(a)["stale"] and state(a)["trades"] == 0
+    feed.ledger = intraday.Ledger()
+    tick("GBP_USD", 1.25, 1.25)
+    assert state(a)["balance"] == -100 and state(a)["trades"] == 2
+    assert len(a.get("/api/live/accounts/1/trades").json()) == 2
+    feed.ledger = intraday.Ledger()
+    tick("GBP_USD", 1.25, 1.25)
+    assert state(a)["trades"] == 2

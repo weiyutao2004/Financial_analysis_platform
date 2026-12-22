@@ -71,19 +71,20 @@ class Setup(Input):
     name: str = Field(default="", max_length=40)
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     initial: float = Field(default=100000, ge=100, le=1e9)
-    maxLeverage: int = Field(100, ge=1, le=100, strict=True)
-    liquidation: float = Field(50, ge=1, le=100)
+    leverage: int = Field(100, ge=1, le=500, strict=True)
+    lotSize: int = Field(100000, ge=1000, le=1000000, strict=True)
     fee: float = Field(default=0, ge=0, le=100000)
     financing: float = Field(default=0, ge=0, le=100)
 
 
 class Order(Input):
     action: Literal["long", "short", "close", "cancel"]
-    terms: paper.Terms | None = None
+    stop: float = Field(0, ge=0, le=99)
+    take: float = Field(0, ge=0, le=99)
     symbol: str | None = Field(default=None, pattern=SYMBOL)
     ticket: int | None = Field(default=None, gt=0)
     percent: float = Field(100, gt=0, le=100)
-    lots: float | None = Field(default=None, ge=0.00001, le=100000)
+    lots: float | None = Field(default=None, ge=0.01, le=100000, multiple_of=0.01)
     version: int = Field(ge=1, strict=True)
 
 
@@ -180,6 +181,13 @@ class Ledger:
                 for p in a["positions"]
             ]
             order = self.pending.get(ident)
+            # Return the same ask-side conversion used by portfolio.enter.
+            # The order will be re-priced on the next eligible quote.
+            conversions = {
+                s: portfolio.rate(quotes, s[4:], cfg["currency"], True)
+                for s in quotes
+                if portfolio.convertible(s, cfg["currency"], quotes)
+            }
             out.append(
                 {
                     **a,
@@ -190,11 +198,8 @@ class Ledger:
                     "stale": any(p["stale"] for p in ps),
                     "order": order,
                     "pending": order["action"] if order else None,
-                    "tradable": [
-                        s
-                        for s in quotes
-                        if portfolio.convertible(s, cfg["currency"], quotes)
-                    ],
+                    "tradable": list(conversions),
+                    "conversions": conversions,
                     "message": self.messages.get(ident),
                 }
             )
@@ -229,8 +234,10 @@ class Ledger:
                 raise ValueError("请指定要平仓的持仓编号")
             symbol, ticket = matches[0]["symbol"], matches[0]["ticket"]
         else:
-            if not cmd.terms or cmd.terms.leverage > a["config"]["maxLeverage"]:
-                raise ValueError("请检查杠杆和保证金参数")
+            if not a["config"].get("lotSize"):
+                raise ValueError("旧版账户仅可平仓，请新建账户")
+            if cmd.lots is None:
+                raise ValueError("请选择开仓手数")
             if a["balance"] <= 0 or portfolio.totals(a)["free"] <= 0:
                 raise ValueError("保证金超出可用资金")
             if any(
@@ -292,7 +299,11 @@ class Ledger:
                                 a, p, quotes, day, "手动平仓", order["percent"]
                             )
                         )
-                        notes[ident] = "平仓已成交"
+                        # A partial exit pays an additional fee while the
+                        # remaining leg still reserves its own closing cost.
+                        if order["percent"] < 100 and "lotSize" in a["config"]:
+                            rows.extend(portfolio.risk(a, quotes, day, q["symbol"]))
+                        notes[ident] = "强制平仓" if len(rows) > 1 else "平仓已成交"
                     else:
                         if any(p.get("stale") for p in a["positions"]):
                             raise ValueError("部分持仓估值已过期，暂停开仓")

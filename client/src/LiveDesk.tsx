@@ -2,14 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as charts from "echarts/core";
 import { CandlestickChart } from "echarts/charts";
 import { DataZoomComponent, MarkLineComponent } from "echarts/components";
-import {
-  Activity,
-  ChevronDown,
-  Plus,
-  Settings2,
-  ArrowDownRight,
-  ArrowUpRight,
-} from "lucide-react";
+import { Settings2 } from "lucide-react";
 import {
   api,
   workspace,
@@ -22,9 +15,9 @@ import {
   tone,
   Tabs,
   Chart,
-  Metrics,
 } from "./common";
-import { Sizing, type Terms } from "./Trading";
+import { Dialog } from "./Dialog";
+import { type Terms } from "./Trading";
 import {
   candles,
   withLatest,
@@ -72,7 +65,9 @@ type Account = {
   config: {
     currency: string;
     name: string;
-    maxLeverage: number;
+    lotSize?: number;
+    leverage?: number;
+    maxLeverage?: number;
     liquidation: number;
     symbol: string;
     fee: number;
@@ -81,6 +76,7 @@ type Account = {
   };
   positions: Position[];
   stale: boolean;
+  conversions: Record<string, number>;
   tradable: string[];
   order?: { symbol: string; action: string };
   equity: number;
@@ -408,9 +404,28 @@ function MarketChart({
   return (
     <Panel
       cls="live-chart"
-      title={pairName(symbol)}
+      title={
+        <>
+          {pairName(symbol)}
+          <small className="fx-extra">
+            {p.quote ? clock(p.quote.ts).slice(11) + " UTC" : ""}
+          </small>
+        </>
+      }
       actions={
         <>
+          <div className="live-period">
+            <Tabs
+              options={Object.keys(spans) as Span[]}
+              value={span}
+              onChange={period}
+            />
+            <span className="muted">
+              {bars.length} 根 ·{" "}
+              {last?.confirmed ? "已收线" : last ? "待确认" : "载入中"}　
+              {spread(p)} pips
+            </span>
+          </div>
           <select
             aria-label="K 线价格"
             value={side}
@@ -442,17 +457,6 @@ function MarketChart({
         </>
       }
     >
-      <div className="live-period">
-        <Tabs
-          options={Object.keys(spans) as Span[]}
-          value={span}
-          onChange={period}
-        />
-        <span className="muted">
-          {bars.length} 根 ·{" "}
-          {last?.confirmed ? "已收线" : last ? "待确认" : "载入中"}
-        </span>
-      </div>
       {error || p.issue ? <p className="warning">{error || p.issue}</p> : null}
       {last ? (
         <PricePlot
@@ -465,12 +469,135 @@ function MarketChart({
       ) : (
         <div className="live-placeholder">等待 OANDA 分钟线…</div>
       )}
-      <p className="live-hint">
-        红涨绿跌　<span>┄ Ask</span>　<em>┄ Bid</em>
-        　拖动或滚轮缩放。未收线时按采样报价更新，收线后用官方 M1
-        校正。缺失分钟不插值。
-      </p>
     </Panel>
+  );
+}
+
+function Create({
+  symbol,
+  currencies,
+  close,
+  created,
+}: {
+  symbol: string;
+  currencies: string[];
+  close: () => void;
+  created: (n: number) => void;
+}) {
+  const [cfg, set] = useState({
+    name: "",
+    currency: currencies.includes("USD") ? "USD" : symbol.slice(4),
+    initial: 10000,
+    leverage: 100,
+    lotSize: 100000,
+    fee: 0,
+    financing: 0,
+  });
+  const [error, fail] = useState(""),
+    [busy, wait] = useState(false);
+  async function submit() {
+    wait(true);
+    try {
+      const r = await api<{ id: number }>("live/accounts", { symbol, ...cfg });
+      created(r.id);
+    } catch (e) {
+      fail((e as Error).message);
+      wait(false);
+    }
+  }
+  return (
+    <Dialog title="开设盘中账户" close={close}>
+      <form
+        className="hc-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <label>
+          账户名称
+          <input
+            value={cfg.name}
+            maxLength={40}
+            placeholder="可选"
+            onChange={(e) => set({ ...cfg, name: e.target.value })}
+          />
+        </label>
+        <label>
+          结算币种
+          <select
+            value={cfg.currency}
+            onChange={(e) => set({ ...cfg, currency: e.target.value })}
+          >
+            {currencies.map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
+        </label>
+        <Field
+          title="初始资金"
+          value={cfg.initial}
+          min={100}
+          max={1e9}
+          onChange={(initial) => set({ ...cfg, initial })}
+        />
+        <Field
+          title="账户杠杆（1–500 倍）"
+          min={1}
+          max={500}
+          step="1"
+          value={cfg.leverage}
+          onChange={(leverage) => set({ ...cfg, leverage })}
+        />
+        <Field
+          title="每手基础货币单位"
+          min={1000}
+          max={1000000}
+          step="1"
+          value={cfg.lotSize}
+          onChange={(lotSize) => set({ ...cfg, lotSize })}
+        />
+        <details>
+          <summary>费用设置</summary>
+          <Field
+            title="单边每笔费用"
+            min={0}
+            value={cfg.fee}
+            onChange={(fee) => set({ ...cfg, fee })}
+          />
+          <Field
+            title="年持仓费 (%)"
+            min={0}
+            max={100}
+            value={cfg.financing}
+            onChange={(financing) => set({ ...cfg, financing })}
+          />
+        </details>
+        <p>
+          初始保证金率　
+          <b>
+            {cfg.leverage >= 1 && cfg.leverage <= 500
+              ? fmt(100 / cfg.leverage, 3) + "%"
+              : "—"}
+          </b>
+        </p>
+        <small>
+          全品种共用，开户后参数锁定。权益 ≤ 0 时全部强平，跳空可能产生负余额。
+        </small>
+        {error && <div className="warning">{error}</div>}
+        <button
+          className="primary"
+          disabled={
+            busy ||
+            !Object.values(cfg).every(
+              (v) => typeof v === "string" || Number.isFinite(v),
+            )
+          }
+        >
+          确认开户
+        </button>
+      </form>
+    </Dialog>
   );
 }
 
@@ -479,270 +606,165 @@ function Ticket({
   p,
   symbol,
   available,
-  created,
-  currencies,
+  create,
 }: {
   a?: Account;
-  p?: Pair;
+  p: Pair;
   symbol: string;
   available: boolean;
-  created: (id: number) => void;
-  currencies: string[];
+  create: () => void;
 }) {
-  const [cash, fund] = useState(100000),
-    [fee, charge] = useState(0),
-    [rate, finance] = useState(0);
-  const [name, rename] = useState(""),
-    [ccy, choose] = useState(
-      currencies.includes("USD") ? "USD" : symbol.slice(4),
+  const [lots, size] = useState(0.1),
+    [stop, loss] = useState(0),
+    [take, profit] = useState(0);
+  const [error, fail] = useState(""),
+    [busy, wait] = useState(false),
+    [more, show] = useState(false);
+  if (!a)
+    return (
+      <div className="hc-row">
+        <button className="primary" disabled={p.cached} onClick={create}>
+          开设模拟账户
+        </button>
+        <small>一个账户交易所有已订阅品种</small>
+      </div>
     );
-  const [max, limit] = useState(100),
-    [line, setLine] = useState(50),
-    [lots, quantity] = useState(0.1),
-    [manual, setManual] = useState(false);
-  const [terms, size] = useState<Terms>({
-    leverage: Math.min(a?.config.maxLeverage ?? 5, 5),
-    allocation: 10,
-    stop: 0,
-    take: 0,
-  });
-  const [busy, wait] = useState(false),
-    [error, fail] = useState("");
-  const disabled =
-    !!a?.pending ||
-    busy ||
-    !available ||
-    !!a?.stale ||
-    (a?.free ?? 0) <= 0 ||
-    !a?.tradable.includes(symbol);
-  async function run(action: string) {
+  const c = a.config;
+  if (!c.lotSize || !c.leverage)
+    return (
+      <div className="hc-row">
+        旧版账户仅可平仓，请新建账户<button onClick={create}>开户</button>
+      </div>
+    );
+  const ask = p.quote?.ask,
+    bid = p.quote?.bid,
+    conversion = a.conversions[symbol];
+  const ready = available && !!conversion && !a.stale && !!ask && !!bid;
+  const valid =
+    lots >= 0.01 &&
+    lots <= 1e5 &&
+    Math.abs(Math.round(lots * 100) - lots * 100) < 1e-6 &&
+    [stop, take].every((v) => v >= 0 && v <= 99);
+  const m = (px: number) =>
+    (lots *
+      c.lotSize! *
+      (symbol.slice(0, 3) === c.currency ? 1 : px * conversion)) /
+    c.leverage!;
+  const submit = async (action: string) => {
     wait(true);
     fail("");
     try {
-      if (!a) {
-        const result = await api<{ id: number }>("live/accounts", {
-          symbol,
-          name,
-          currency: ccy,
-          initial: cash,
-          fee,
-          financing: rate,
-          maxLeverage: max,
-          liquidation: line,
-        });
-        created(result.id);
-      } else
-        await api("live/accounts/" + a.id, {
-          action,
-          version: a.version,
-          symbol,
-          terms: action === "cancel" ? undefined : terms,
-          lots: manual && action !== "cancel" ? lots : undefined,
-        });
+      await api("live/accounts/" + a.id, {
+        version: a.version,
+        symbol,
+        action,
+        ...(action === "cancel" ? {} : { lots, stop, take }),
+      });
     } catch (e) {
       fail((e as Error).message);
     } finally {
       wait(false);
     }
-  }
-  return (
-    <Panel
-      title={!a ? "新建盘中账户" : "市价模拟"}
-      actions={
-        <span className="tag neutral">{a?.config.currency || ccy} 结算</span>
+  };
+  const order = (dir: string, px: number | undefined) => (
+    <button
+      className={dir === "long" ? "buy" : "sell"}
+      disabled={
+        !ready ||
+        busy ||
+        !!a.pending ||
+        !valid ||
+        !px ||
+        m(px) > a.free ||
+        a.balance <= 0
       }
+      onClick={() => submit(dir)}
     >
-      <form
-        className="lab-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!a) void run("create");
-        }}
-      >
-        {!a ? (
-          <>
-            <label>
-              账户名称
-              <input
-                value={name}
-                maxLength={40}
-                onChange={(e) => rename(e.target.value)}
-              />
-            </label>
-            <div className="fields">
-              <label>
-                结算币种
-                <select value={ccy} onChange={(e) => choose(e.target.value)}>
-                  {currencies.map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </select>
-              </label>
-              <Field
-                title="起始资金"
-                min={100}
-                max={1e9}
-                value={cash}
-                onChange={fund}
-              />
-              <Field
-                title="最大杠杆"
-                min={1}
-                max={100}
-                step="1"
-                value={max}
-                onChange={limit}
-              />
-              <Field
-                title="强平线 %"
-                min={1}
-                max={100}
-                value={line}
-                onChange={setLine}
-              />
-              <Field
-                title="单次手续费"
-                min={0}
-                max={100000}
-                value={fee}
-                onChange={charge}
-              />
-              <Field
-                title="年持仓成本 %"
-                min={0}
-                max={100}
-                value={rate}
-                onChange={finance}
-              />
-            </div>
-            <button className="primary" disabled={busy || !p || p.cached}>
-              创建虚拟账户
-            </button>
-            <small>
-              所有已订阅品种共用本账户资金。切换图表不影响已有仓位。
-            </small>
-          </>
+      {dir === "long" ? "买入" : "卖出"}　{px ? fmt(px, p.digits) : "—"}
+    </button>
+  );
+  return (
+    <>
+      <div className="hc-row fx-order">
+        {order("short", bid)}
+        <label>
+          手数
+          <input
+            type="number"
+            aria-label="手数"
+            value={Number.isFinite(lots) ? lots : ""}
+            min=".01"
+            step=".01"
+            max={100000}
+            onChange={(e) => size(e.target.valueAsNumber)}
+          />
+        </label>
+        {order("long", ask)}
+        <button className="fx-more" title="止损止盈" onClick={() => show(true)}>
+          <Settings2 size={15} />
+          {stop || take ? stop + "% / " + take + "%" : "止损止盈"}
+        </button>
+        {a.pending ? (
+          <button disabled={busy} onClick={() => submit("cancel")}>
+            撤单 · {a.order?.symbol}
+          </button>
         ) : (
-          <>
-            <div className="lab-row">
-              <b>{pairName(symbol)}</b>
-              <span>点差 {p ? spread(p) : "—"} pip</span>
-            </div>
-            <Tabs
-              options={["按保证金", "按手数"]}
-              value={manual ? "按手数" : "按保证金"}
-              onChange={(v) => setManual(v === "按手数")}
-            />
-            {manual ? (
-              <>
-                <div className="fields">
-                  <Field
-                    title="交易手数"
-                    value={lots}
-                    onChange={quantity}
-                    min={0.00001}
-                    max={100000}
-                  />
-                  <Field
-                    title="杠杆倍数"
-                    min={1}
-                    max={a.config.maxLeverage}
-                    step="1"
-                    value={terms.leverage}
-                    onChange={(v) => size({ ...terms, leverage: v })}
-                  />
-                  <Field
-                    title="止损幅度 %"
-                    value={terms.stop}
-                    min={0}
-                    max={99}
-                    onChange={(v) => size({ ...terms, stop: v })}
-                  />
-                  <Field
-                    title="止盈幅度 %"
-                    value={terms.take}
-                    min={0}
-                    max={99}
-                    onChange={(v) => size({ ...terms, take: v })}
-                  />
-                </div>
-                <small>
-                  {"每手 100,000 基础货币单位"} · {fmt(lots * 100000)}{" "}
-                  {symbol.slice(0, 3)}
-                </small>
-              </>
+          <small className="hc-end">
+            {!valid ? (
+              "手数步长 0.01，请检查止损止盈"
+            ) : a.stale ? (
+              "持仓估值过期，暂停开仓"
+            ) : !ready ? (
+              "等待有效双边报价和结算汇率"
+            ) : m(bid!) > a.free ? (
+              "可用保证金不足"
             ) : (
-              <Sizing
-                multi
-                value={terms}
-                change={size}
-                balance={a.balance}
-                liquidation={a.config.liquidation}
-                maxLeverage={a.config.maxLeverage}
-              />
-            )}
-            <div className="lab-sides">
-              {["long", "short"].map((act, i) => (
-                <button
-                  key={act}
-                  type="button"
-                  className={i ? "lab-sell" : "lab-buy"}
-                  disabled={disabled}
-                  onClick={(e) => {
-                    if (e.currentTarget.form?.reportValidity()) void run(act);
-                  }}
-                >
-                  {i ? (
-                    <ArrowDownRight size={16} />
-                  ) : (
-                    <ArrowUpRight size={16} />
-                  )}
-                  {i ? "做空" : "做多"}{" "}
-                  {fmt(i ? p?.quote?.bid : p?.quote?.ask, p?.digits)}
-                </button>
-              ))}
-            </div>
-            {a.order && (
-              <div className="lab-row">
+              <>
+                预计保证金{" "}
                 <b>
-                  {pairName(a.order.symbol)} ·{" "}
-                  {a.order.action === "long"
-                    ? "做多"
-                    : a.order.action === "short"
-                      ? "做空"
-                      : "平仓"}
+                  {fmt(m(bid!))}
+                  {fmt(m(ask!)) !== fmt(m(bid!))
+                    ? " ~ " + fmt(m(ask!))
+                    : ""}{" "}
+                  {c.currency}
                 </b>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => run("cancel")}
-                >
-                  撤销指令
-                </button>
-              </div>
+              </>
             )}
-            {a.equity <= 0 && !a.positions.length && (
-              <b>净值耗尽，请另建账户。</b>
-            )}
-            {a.message && <strong role="status">{a.message}</strong>}
-            {!available ? (
-              <small>暂不可成交。需要最近 5 秒内的可交易双边报价。</small>
-            ) : !a.tradable.includes(symbol) ? (
-              <small>缺少可用的结算汇率</small>
-            ) : null}
+          </small>
+        )}
+      </div>
+      {more && (
+        <Dialog title="止损止盈" close={() => show(false)}>
+          <div className="hc-form">
+            <Field
+              title="止损 (%)"
+              value={stop}
+              min={0}
+              max={99}
+              onChange={loss}
+            />
+            <Field
+              title="止盈 (%)"
+              value={take}
+              min={0}
+              max={99}
+              onChange={profit}
+            />
             <small>
-              每次费用 {a.config.fee} · 年持仓成本 {a.config.financing}% ·{" "}
-              {"按实际时间计费。指令等待下一笔有效报价，5 秒超时取消。"}
+              相对成交价格的百分比。0 表示关闭，应用到本品种后续新订单。
             </small>
-          </>
-        )}
-        {error && (
-          <div role="alert" className="warning">
-            {error}
+            <button className="primary" onClick={() => show(false)}>
+              完成
+            </button>
           </div>
-        )}
-      </form>
-    </Panel>
+        </Dialog>
+      )}
+      {error && (
+        <div className="fx-error" role="alert" onClick={() => fail("")}>
+          {error} ×
+        </div>
+      )}
+    </>
   );
 }
 
@@ -752,13 +774,15 @@ function Holdings({
   connected,
 }: {
   a: Account;
-  pick: (symbol: string) => void;
+  pick: (s: string) => void;
   connected: boolean;
 }) {
-  const [part, adjust] = useState<Record<number, number>>({}),
+  const [ticket, select] = useState(0),
+    [part, set] = useState(100),
     [busy, wait] = useState(false),
     [error, fail] = useState("");
-  async function close(p: Position) {
+  const cur = a.positions.find((p) => p.ticket === ticket);
+  const close = async (p: Position, percent = 100) => {
     wait(true);
     fail("");
     try {
@@ -767,147 +791,132 @@ function Holdings({
         action: "close",
         symbol: p.symbol,
         ticket: p.ticket,
-        percent: part[p.ticket] ?? 100,
+        percent,
       });
+      select(0);
     } catch (e) {
       fail((e as Error).message);
     } finally {
       wait(false);
     }
-  }
+  };
+  const disabled = (p: Position) =>
+    busy || !connected || p.stale || !!a.pending;
+  if (!a.positions.length) return <div className="fx-empty">暂无持仓</div>;
   return (
-    <Panel
-      title={"当前持仓 · " + a.positions.length}
-      actions={
-        <span className="muted">
-          {a.config.currency} · {a.config.maxLeverage}× · 强平线{" "}
-          {a.config.liquidation}%
-        </span>
-      }
-    >
-      <div className="tools">
-        <span>
-          账户实际杠杆　
-          {a.equity > 0
-            ? fmt(a.positions.reduce((s, p) => s + p.notional, 0) / a.equity) +
-              "×"
-            : "—"}
-        </span>
-        <span>持仓费　{fmt(a.financing)}</span>
-      </div>
-      {a.stale && (
-        <p className="warning">
-          部分持仓缺少有效报价。净值含上次估值，暂停开仓。
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="warning">
-          {error}
-        </p>
-      )}
-      <div className="scroll">
-        <table>
-          <thead>
-            <tr>
-              {[
-                "编号",
-                "货币对",
-                "方向",
-                "净损益",
-                "平仓比例 %",
-                "操作",
-                "数量",
-                "开仓 UTC",
-                "入场价",
-                "平仓参考",
-                "止损",
-                "止盈",
-                "杠杆",
-                "开仓保证金占余额 %",
-                "占用保证金",
-                "名义头寸",
-                "原币盈亏",
-                "结算汇率",
-                "持仓费",
-                "双边费用",
-              ].map((k) => (
-                <th key={k}>{k}</th>
-              ))}
+    <>
+      {error && !cur && <p className="warning">{error}</p>}
+      <table className="fx-positions">
+        <thead>
+          <tr>
+            <th>品种</th>
+            <th>方向</th>
+            <th>手数</th>
+            <th className="fx-extra">开仓价</th>
+            <th className="fx-extra">平仓报价</th>
+            <th className="fx-extra">占用保证金</th>
+            <th>浮动盈亏</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {a.positions.map((p) => (
+            <tr key={p.ticket}>
+              <td>
+                <button className="fx-link" onClick={() => pick(p.symbol)}>
+                  {pairName(p.symbol)}
+                </button>
+              </td>
+              <td>{p.side > 0 ? "买入" : "卖出"}</td>
+              <td>{fmt(p.units / (a.config.lotSize || 100000), 4)}</td>
+              <td className="fx-extra">{fmt(p.price, 5)}</td>
+              <td className="fx-extra">
+                {p.stale ? "—" : fmt(p.exitPrice, 5)}
+              </td>
+              <td className="fx-extra">{fmt(p.margin)}</td>
+              <td>{p.stale ? "报价过期" : money(p.floatPnl)}</td>
+              <td>
+                <button
+                  onClick={() => {
+                    select(p.ticket);
+                    set(100);
+                    fail("");
+                  }}
+                >
+                  详情
+                </button>{" "}
+                <button disabled={disabled(p)} onClick={() => close(p)}>
+                  平仓
+                </button>
+              </td>
             </tr>
-          </thead>
-          <tbody>
-            {a.positions.map((p) => (
-              <tr key={p.ticket}>
-                <td>#{p.ticket}</td>
-                <td>
-                  <button onClick={() => pick(p.symbol)}>
-                    {pairName(p.symbol)}
-                  </button>
-                </td>
-                <td>{p.side === 1 ? "做多" : "做空"}</td>
-                <td>{money(p.floatPnl)}</td>
-                <td>
-                  <input
-                    aria-label="平仓比例"
-                    type="number"
-                    min={0.01}
-                    max={100}
-                    step="any"
-                    value={part[p.ticket] ?? 100}
-                    onChange={(e) =>
-                      adjust({ ...part, [p.ticket]: Number(e.target.value) })
-                    }
-                  />
-                </td>
-                <td>
-                  <button
-                    disabled={busy || !connected || p.stale || !!a.pending}
-                    onClick={() => close(p)}
-                  >
-                    平仓
-                  </button>
-                </td>
-                <td>{fmt(p.units)}</td>
-                <td>
-                  {clock(p.day)} {p.gap ? "有间断" : ""}
-                </td>
-                <td>{fmt(p.price, 5)}</td>
-                <td>{p.stale ? "报价过期" : fmt(p.exitPrice, 5)}</td>
-                <td>
-                  {p.stop
-                    ? fmt(p.price * (1 - (p.side * p.stop) / 100), 5)
-                    : "—"}
-                </td>
-                <td>
-                  {p.take
-                    ? fmt(p.price * (1 + (p.side * p.take) / 100), 5)
-                    : "—"}
-                </td>
-                <td>{p.leverage}×</td>
-                <td>{fmt(p.allocation)}</td>
-                <td>{fmt(p.margin)}</td>
-                <td>{fmt(p.notional)}</td>
-                <td>
-                  {fmt(p.native)} {p.symbol.slice(4)}
-                </td>
-                <td>{fmt(p.conversion, 8)}</td>
-                <td>{fmt(p.financing)}</td>
-                <td>{fmt(p.fees)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {a.gap && (
-        <p className="warning">
-          持仓期间报价有间隔，期间触发顺序无法还原，系统按恢复后的有效报价估值。
-        </p>
+          ))}
+        </tbody>
+      </table>
+      {cur && (
+        <Dialog
+          title={pairName(cur.symbol) + "　#" + cur.ticket}
+          close={() => select(0)}
+        >
+          <div className="hc-form">
+            <small>
+              {clock(cur.day)} UTC · {cur.gap ? "有间断" : "开仓"}
+            </small>
+            <div className="hc-row">
+              开仓价 / 平仓报价{" "}
+              <b className="hc-end">
+                {fmt(cur.price, 5)} / {cur.stale ? "—" : fmt(cur.exitPrice, 5)}
+              </b>
+            </div>
+            <div className="hc-row">
+              止损 / 止盈{" "}
+              <b className="hc-end">
+                {cur.stop
+                  ? fmt(cur.price * (1 - (cur.side * cur.stop) / 100), 5)
+                  : "—"}{" "}
+                /{" "}
+                {cur.take
+                  ? fmt(cur.price * (1 + (cur.side * cur.take) / 100), 5)
+                  : "—"}
+              </b>
+            </div>
+            <div className="hc-row">
+              名义本金 / 保证金{" "}
+              <b className="hc-end">
+                {fmt(cur.notional)} / {fmt(cur.margin)}
+              </b>
+            </div>
+            <div className="hc-row">
+              原币盈亏 / 结算汇率{" "}
+              <b className="hc-end">
+                {fmt(cur.native)} / {fmt(cur.conversion, 8)}
+              </b>
+            </div>
+            <div className="hc-row">
+              持仓费 / 双边费用{" "}
+              <b className="hc-end">
+                {fmt(cur.financing)} / {fmt(cur.fees)}
+              </b>
+            </div>
+            <Field
+              title="平仓比例 (%)"
+              min={0.01}
+              max={100}
+              value={part}
+              onChange={set}
+            />
+            {error && <p className="warning">{error}</p>}
+            <button
+              className="primary"
+              onClick={() => close(cur, part)}
+              disabled={disabled(cur) || !(part > 0 && part <= 100)}
+            >
+              确认平仓
+            </button>
+          </div>
+        </Dialog>
       )}
-      {!a.positions.length && <p>暂无持仓</p>}
-      <small>
-        各笔独立计提保证金，反向仓位不抵扣。净损益已扣持仓费和预计双边手续费。
-      </small>
-    </Panel>
+    </>
   );
 }
 
@@ -936,7 +945,16 @@ function Equity({ a }: { a: Account }) {
   const start = a.config.initial;
   return (
     <Panel
-      title="分钟净值"
+      title={
+        <>
+          <span>分钟净值</span>
+          <small>
+            收益 {signed((a.equity / start - 1) * 100)}% · 最大回撤{" "}
+            {fmt(a.drawdown)}% · 保证金率{" "}
+            {a.ratio === null ? "—" : fmt(a.ratio) + "%"}
+          </small>
+        </>
+      }
       actions={
         series.length ? (
           <Export
@@ -1118,7 +1136,7 @@ export function LiveDesk({ initial }: { initial?: number }) {
   const [id, select] = useState(() => {
     try {
       return (
-        initial ??
+        (initial === -1 ? 0 : initial) ??
         (Number(sessionStorage.getItem("intraday-id:" + workspace)) || 0)
       );
     } catch {
@@ -1139,8 +1157,7 @@ export function LiveDesk({ initial }: { initial?: number }) {
   const keys = Object.keys(s?.pairs ?? {});
   const accounts = s?.accounts ?? [];
   const selected = accounts.find((a) => a.id === id);
-  const a =
-    id < 0 ? undefined : (selected ?? (id === 0 ? accounts[0] : undefined));
+  const a = selected ?? (id === 0 ? accounts[0] : undefined);
   const symbol =
     wanted ||
     (a && keys.includes(a.config.symbol)
@@ -1161,181 +1178,253 @@ export function LiveDesk({ initial }: { initial?: number }) {
           : p?.quote && !p.quote.active
             ? "休市或不可交易"
             : "等待新报价";
+  useEffect(() => {
+    if (s && id > 0 && !selected) {
+      const t = setTimeout(() => select(0), 4000);
+      return () => clearTimeout(t);
+    }
+  }, [id, !!s, !!selected]);
+  const [panel, choose] = useState("持仓"),
+    [opening, open] = useState(initial === -1);
+  const [events, log] = useState<{ id: number; at: string; text: string }[]>(
+    [],
+  );
+  useEffect(() => {
+    if (a?.message)
+      log((rows) =>
+        [{ id: a.id, at: clock(s!.time), text: a.message! }, ...rows].slice(
+          0,
+          100,
+        ),
+      );
+  }, [a?.id, a?.message, a?.version]);
+  const eligible = keys.filter((k) => !s?.pairs[k].cached);
+  const currencies = Array.from(new Set(eligible.flatMap((k) => k.split("_"))));
+  const issue =
+    problem ||
+    s?.error ||
+    (s?.unsupported.length ? "未支持 " + s.unsupported.join(", ") : "");
   return (
-    <>
-      <div className="toolbar">
-        <div className="market-caption">
-          盘中模拟 <span>虚拟资金 · OANDA Practice</span>
-        </div>
-        <div className="tools">
-          <span className={"live-badge" + (available ? " ok" : "")}>
-            <Activity size={14} />
-            {status}
-          </span>
-          {accounts.length > 0 && (
-            <select
-              className="lab-select"
-              aria-label="盘中账户"
-              value={a?.id ?? ""}
-              onChange={(e) => {
-                pick("");
-                select(Number(e.target.value));
-              }}
-            >
-              <option value="" disabled>
-                选择已有账户
+    <div className="fx-terminal">
+      <div className="hc-row fx-top">
+        {accounts.length > 0 && (
+          <select
+            aria-label="盘中账户"
+            value={a?.id ?? ""}
+            onChange={(e) => {
+              select(Number(e.target.value));
+              choose("持仓");
+            }}
+          >
+            {accounts.map((c) => (
+              <option key={c.id} value={c.id}>
+                #{c.id} {c.config.name} · {c.config.currency}
               </option>
-              {accounts.map((x) => (
-                <option key={x.id} value={x.id}>
-                  #{x.id} {x.config.name ? x.config.name + " · " : ""}
-                  {x.config.currency} ·{x.positions.length ? "持仓" : "空仓"} ·{" "}
-                  {fmt(x.equity)}
-                </option>
-              ))}
-            </select>
-          )}
-          {a && p && (
-            <button
-              onClick={() => {
-                pick(symbol);
-                select(-1);
-              }}
-            >
-              <Plus size={15} />
-              新建账户
-            </button>
-          )}
-          {s?.configured && (
-            <button onClick={() => toggle(!guide)}>
-              <Settings2 size={15} />
-              行情配置
-              <ChevronDown size={14} />
-            </button>
-          )}
-        </div>
+            ))}
+          </select>
+        )}
+        {a && (
+          <small className="fx-extra">
+            {a.config.lotSize ? (
+              <>
+                {a.config.leverage}×　每手 {fmt(a.config.lotSize, 0)} 单位
+              </>
+            ) : (
+              "旧版账户"
+            )}
+          </small>
+        )}
+        <small
+          className={"hc-end " + (available ? "fx-good" : "")}
+          title={issue || mode}
+        >
+          ● {status}
+        </small>
+        <button onClick={() => toggle(true)}>账户规则</button>
+        <button disabled={!eligible.length} onClick={() => open(true)}>
+          ＋ 开户
+        </button>
       </div>
-      {(problem || s?.error) && (
-        <div className="warning" role="alert">
-          {problem || s?.error}
-        </div>
-      )}
-      {s && (!s.configured || guide) && <Guide />}
-      {s?.configured && (
-        <div className="live-info">
-          <span>终端连接　{mode}</span>
-          <span>行情流　{s.connected ? "已连接" : "连接中"}</span>
-          <span>重连　{s.reconnects} 次</span>
-          <span>报价时间　{p?.quote ? clock(p.quote.ts) + " UTC" : "—"}</span>
-          <span>
-            报价距今　
-            {p?.quote ? fmt(Math.max(0, s.time - p.quote.ts), 1) + " 秒" : "—"}
-          </span>
-          {!!s.unsupported.length && (
-            <span>
-              当前账户未提供　{s.unsupported.map(pairName).join("、")}
-            </span>
-          )}
-        </div>
-      )}
-      {keys.length > 0 && (
-        <div className="live-watch">
-          {keys.map((k) => {
-            const info = s!.pairs[k];
-            return (
-              <button
-                key={k}
-                aria-pressed={symbol === k}
-                onClick={() => {
-                  pick(k);
-                }}
-              >
-                <b>{pairName(k)}</b>
-                <small>
-                  {connected && info.tradable
-                    ? spread(info) + " pip"
-                    : "仅查看"}
-                </small>
-                <span className="down">
-                  <small>Bid</small> {fmt(info.quote?.bid, info.digits)}
-                </span>
-                <span className="up">
-                  <small>Ask</small> {fmt(info.quote?.ask, info.digits)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-      {a && (
-        <Metrics
-          items={[
-            [ccy + " 净值", fmt(a.equity)],
-            ["累计盈亏", money(a.equity - a.config.initial)],
-            ["收益率", signed(100 * (a.equity / a.config.initial - 1)) + "%"],
-            ["最大回撤", fmt(a.drawdown) + "%"],
-          ]}
+      {opening && eligible.length > 0 && (
+        <Create
+          symbol={eligible.includes(symbol) ? symbol : eligible[0]}
+          currencies={currencies}
+          close={() => open(false)}
+          created={(n) => {
+            select(n);
+            open(false);
+            choose("持仓");
+          }}
         />
       )}
-      {symbol && (
-        <div className="live-layout">
-          <div className="stack">
-            {p ? (
+      {guide && (
+        <Dialog title="账户规则" close={() => toggle(false)}>
+          <div className="hc-form">
+            {a && (
+              <>
+                <b>
+                  {a.config.currency}　
+                  {a.config.leverage ?? a.config.maxLeverage}×　
+                  {a.config.lotSize
+                    ? "权益 ≤ 0 时全部强平"
+                    : "强平线 " + a.config.liquidation + "%"}
+                </b>
+                {a.config.lotSize && (
+                  <p>
+                    每手 {fmt(a.config.lotSize, 0)} 单位基础货币 · 初始保证金率{" "}
+                    {fmt(100 / a.config.leverage!, 3)}%
+                  </p>
+                )}
+                <p>
+                  单边每笔费用 {fmt(a.config.fee)} · 年持仓费{" "}
+                  {a.config.financing}%
+                </p>
+              </>
+            )}
+            <p>
+              点击买卖后按下一笔有效双边报价模拟成交。多头按 Bid 平仓，空头按
+              Ask 平仓。反向持仓独立占用保证金。净盈亏已扣费用。
+            </p>
+            <p>
+              断流期间暂停成交，按恢复后的新鲜报价检查风险。跳空可能产生负余额。未收线按采样报价更新，后续用官方
+              M1 校正。
+            </p>
+            <small>
+              OANDA Practice · {mode} · {s?.reconnects} 次重连
+            </small>
+            {issue && <p className="warning">{issue}</p>}
+          </div>
+        </Dialog>
+      )}
+      {!p ? (
+        <div className="fx-empty">
+          {s && !s.configured ? <Guide /> : issue || status}
+        </div>
+      ) : (
+        <>
+          <div className="fx-center">
+            <aside className="fx-watch">
+              <div>
+                <b>品种</b>
+                <span>卖出</span>
+                <span>买入</span>
+              </div>
+              {keys.map((k) => {
+                const r = s!.pairs[k],
+                  px = r.quote;
+                return (
+                  <button
+                    key={k}
+                    aria-pressed={symbol === k}
+                    className={r.tradable && connected ? "" : "faded"}
+                    onClick={() => pick(k)}
+                    title={
+                      px
+                        ? clock(px.ts) + " UTC · " + spread(r) + " pips"
+                        : r.issue
+                    }
+                  >
+                    <b>{pairName(k)}</b>
+                    <span>{px?.bid ? fmt(px.bid, r.digits) : "—"}</span>
+                    <span>{px?.ask ? fmt(px.ask, r.digits) : "—"}</span>
+                  </button>
+                );
+              })}
+            </aside>
+            <div className="fx-stage">
+              <Ticket
+                key={String(a?.id) + symbol}
+                a={a}
+                p={p}
+                symbol={symbol}
+                available={available}
+                create={() => open(true)}
+              />
               <MarketChart
                 key={symbol}
-                symbol={symbol}
                 p={p}
+                symbol={symbol}
                 pos={a?.positions.filter((v) => v.symbol === symbol) ?? []}
               />
-            ) : (
-              <Panel title={pairName(symbol)}>
-                <p>
-                  当前行情源未连接该品种。保留上次估值，恢复订阅后继续处理。
-                </p>
-              </Panel>
-            )}
-            {a && (
-              <Metrics
-                items={[
-                  ["余额", fmt(a.balance)],
-                  ["占用保证金", fmt(a.margin)],
-                  ["可用资金", fmt(a.free)],
-                  ["保证金率", a.ratio == null ? "—" : fmt(a.ratio) + "%"],
-                ]}
-              />
-            )}
+            </div>
           </div>
-          <Ticket
-            key={a ? "book" + a.id : "new" + keys.join(",")}
-            currencies={[...new Set(keys.flatMap((k) => k.split("_")))]}
-            p={p}
-            symbol={symbol}
-            a={a}
-            available={available}
-            created={(newId) => {
-              pick(symbol);
-              select(newId);
-            }}
-          />
-        </div>
+          {a && (
+            <>
+              <div className="hc-row fx-tabs">
+                <Tabs
+                  options={["持仓", "成交记录", "权益曲线", "日志"]}
+                  value={panel}
+                  onChange={choose}
+                />
+                <small className="hc-end" role="status">
+                  {a.stale
+                    ? "持仓估值已过期"
+                    : a.message || issue || a.positions.length + " 个持仓"}
+                </small>
+              </div>
+              <div className="fx-bottom" key={a.id}>
+                {panel === "持仓" ? (
+                  <Holdings
+                    a={a}
+                    pick={pick}
+                    connected={connected && !!s?.connected}
+                  />
+                ) : panel === "成交记录" ? (
+                  <Fills a={a} digits={p.digits} />
+                ) : panel === "权益曲线" ? (
+                  <Equity a={a} />
+                ) : (
+                  <div className="fx-logs">
+                    <small>本次会话 · UTC　{mode}</small>
+                    {a.gap && <p>持仓期间有报价间断</p>}
+                    {issue && <p>{issue}</p>}
+                    {events
+                      .filter((e) => e.id === a.id)
+                      .map((e, i) => (
+                        <p key={i}>
+                          {e.at}　{e.text}
+                        </p>
+                      ))}
+                  </div>
+                )}
+              </div>
+              <div className="fx-summary">
+                <span>
+                  余额 {ccy}　<b>{fmt(a.balance)}</b>
+                </span>
+                <span>
+                  权益　<b>{fmt(a.equity)}</b>
+                </span>
+                <span>
+                  已用保证金　<b>{fmt(a.margin)}</b>
+                </span>
+                <span>
+                  可用保证金　<b>{fmt(a.free)}</b>
+                </span>
+                <span>浮动盈亏　{money(a.floatPnl)}</span>
+                <span className="hc-end">
+                  {a.stale ? (
+                    "估值过期"
+                  ) : a.equity > 0 ? (
+                    <>
+                      实际杠杆　
+                      <b>
+                        {fmt(
+                          a.positions.reduce((v, p) => v + p.notional, 0) /
+                            a.equity,
+                        )}
+                        ×
+                      </b>
+                    </>
+                  ) : (
+                    "权益 ≤ 0"
+                  )}
+                </span>
+              </div>
+            </>
+          )}
+        </>
       )}
-      {a && (
-        <Holdings
-          a={a}
-          key={"pos" + a.id}
-          pick={pick}
-          connected={!!(connected && s?.connected)}
-        />
-      )}
-      {a && <Fills a={a} key={"fills" + a.id} digits={p?.digits ?? 5} />}
-      {a?.day && <Equity key={"equity" + a.id} a={a} />}
-      <Panel title="模拟成交规则">
-        <p>
-          开多按 Ask 买入、平多按 Bid
-          卖出，开空方向相反。使用报价中的动态点差。服务器逐笔检查止损、止盈和
-          账户保证金强平线，不依赖页面刷新。OANDA 每品种每秒最多推送 4
-          次，期间极值可能被跳过。断流期间暂停成交，无法还原漏掉的触发。模拟未计市场冲击或真实掉期。
-        </p>
-      </Panel>
-    </>
+    </div>
   );
 }

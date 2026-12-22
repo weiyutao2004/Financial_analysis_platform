@@ -215,7 +215,7 @@ def test_shared_quotes_private_ledger_and_ws_revocation(site):
             json={
                 "version": 1,
                 "action": "long" if i == 1 else "short",
-                "terms": {"allocation": 20, "leverage": 3},
+                "lots": 0.1,
             },
         ).is_success
     tick()

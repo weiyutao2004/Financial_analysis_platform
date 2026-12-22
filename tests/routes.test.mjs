@@ -19,7 +19,7 @@ test("Admin and personal links resolve within the current workspace", () => {
   const users = navigation("user");
   const admins = navigation("admin");
   assert.equal(readRoute(users, "#/admin/access").page, "研究工作台");
-  assert.equal(readRoute(admins, "#/research/studio").page, "公共数据维护");
+  assert.equal(readRoute(admins, "#/research/studio").page, "代码策略");
   assert.equal(readRoute(admins, "#/market/sources").page, "数据源");
   assert.equal(navigation("both").length, routes.length);
   assert.deepEqual(

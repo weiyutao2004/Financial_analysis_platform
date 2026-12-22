@@ -294,7 +294,18 @@ def find(uid, ident):
 
 @router.get("")
 def listing(request: Request):
+    from .automation import deployments
+
     with store.engine.connect() as db:
+        attached = {
+            d.book: {"job": d.config["job"], "active": d.active}
+            for d in db.execute(
+                select(
+                    deployments.c.book, deployments.c.config, deployments.c.active
+                ).where(deployments.c.owner == request.state.user)
+            )
+            if d.config.get("source") == "python"
+        }
         return [
             {
                 "id": r.id,
@@ -302,6 +313,9 @@ def listing(request: Request):
                 "mode": r.payload["config"]["mode"],
                 "day": r.payload["day"],
                 "nav": r.payload["ledger"]["nav"],
+                "symbols": list(r.payload["config"]["versions"]),
+                "strategy": attached.get(r.id),
+                "pending": bool(r.payload["ledger"]["pending"]),
             }
             for r in db.execute(
                 select(books)
