@@ -14,7 +14,7 @@ from . import accounts, store
 from . import research_api as research
 from . import strategy_runner as runner
 from .analytics import Input
-from .etf_models import digest
+from .strategy_runner import digest
 
 router = APIRouter(prefix="/api")
 log = logging.getLogger(__name__)

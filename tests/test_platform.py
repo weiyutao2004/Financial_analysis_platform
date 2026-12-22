@@ -4,6 +4,7 @@ from io import BytesIO
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
+from session_client import sign_in
 from sqlalchemy import create_engine
 
 from server import main, market, store
@@ -150,30 +151,22 @@ def test_official_formats():
 def client(tmp_path, monkeypatch):
     db = create_engine("sqlite:///" + str(tmp_path / "test.db"))
     monkeypatch.setattr(store, "engine", db)
-    monkeypatch.setattr(
-        main, "users", {"local": {"password": "fixture", "server_ai": True}}
-    )
     with TestClient(main.app, headers={"X-Bond-Desk": "1"}) as client:
-        client.auth = ("local", "fixture")
+        sign_in(client)
         yield client
 
 
-def test_portfolio_versions_and_access(client, monkeypatch):
-    import secrets
-
-    token = secrets.token_hex()
-    monkeypatch.setattr(
-        main,
-        "users",
-        {"a": {"password": token}, "b": {"password": token, "readonly": True}},
-    )
+def test_portfolio_versions_and_access(client):
     payload = {"version": 0, "bonds": [bond().model_dump(mode="json")]}
-    assert client.get("/api/book").status_code == 401
-    assert client.put("/api/book", json=payload, auth=("a", token)).status_code == 200
-    assert client.put("/api/book", json=payload, auth=("a", token)).status_code == 409
-    assert client.put("/api/book", json=payload, auth=("b", token)).status_code == 403
-    assert not client.get("/api/book", auth=("b", token)).json()["bonds"]
-    assert client.get("/api/book", auth=("a", token)).json()["version"] == 1
+    assert client.get("/api/book", headers={"X-Workspace": "stale"}).status_code == 401
+    assert client.put("/api/book", json=payload).status_code == 200
+    assert client.put("/api/book", json=payload).status_code == 409
+    sign_in(client, "second", "user")
+    assert not client.get("/api/book").json()["bonds"]
+    sign_in(client, "ops", "admin")
+    assert client.put("/api/book", json=payload).status_code == 403
+    sign_in(client)
+    assert client.get("/api/book").json()["version"] == 1
 
 
 def test_import(client):

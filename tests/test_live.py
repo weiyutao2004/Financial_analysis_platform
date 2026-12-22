@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from session_client import sign_in
 from sqlalchemy import create_engine
 from starlette.websockets import WebSocketDisconnect
 
@@ -23,15 +24,12 @@ TERMS = {"lots": 0.1}
 @pytest.fixture
 def fixture(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        main, "users", {"local": {"password": "fixture", "server_ai": True}}
-    )
-    monkeypatch.setattr(
         store, "engine", create_engine("sqlite:///" + str(tmp_path / "live.db"))
     )
     now = [BASE]
     monkeypatch.setattr(live, "time", lambda: now[0])
     with TestClient(main.app, headers={"X-Bond-Desk": "1"}) as c:
-        c.auth = ("local", "fixture")
+        sign_in(c)
         feed = main.app.state.feed
         feed.discover(INFO)
         yield c, feed, now
@@ -77,10 +75,10 @@ def account(c):
 
 def test_config_is_optional_private_and_validated(monkeypatch):
     assert oanda.settings() is None
-    oanda.CONFIG.write_text(
-        "OANDA_API_TOKEN=temp-secret\nOANDA_INSTRUMENTS=eur/usd,USD_CNH\n"
-    )
-    oanda.CONFIG.chmod(0o600)
+    oanda.CONFIG.with_suffix(".env").write_text("OANDA_API_TOKEN=obsolete")
+    assert oanda.settings() is None
+    monkeypatch.setenv("OANDA_API_TOKEN", "temp-secret")
+    monkeypatch.setenv("OANDA_INSTRUMENTS", "eur/usd,USD_CNH")
     cfg = oanda.settings()
     assert cfg.symbols == ("EUR_USD", "USD_CNH") and cfg.token not in repr(cfg)
     monkeypatch.setenv("OANDA_API_TOKEN", "from-environment")
@@ -192,10 +190,10 @@ def test_order_waits_for_new_quote_marking_cost_and_restart(fixture):
     send(c)
     send(c, status=409)
     f.ingest(oanda.quote(row(BASE + 0.4)))
-    assert account(c)["position"] is None
+    assert not account(c)["positions"]
     tick(fixture, 1)
     a = account(c)
-    assert a["position"]["price"] == 1.1 and a["margin"] == 2200
+    assert a["positions"][0]["price"] == 1.1 and a["margin"] == 2200
     assert a["floatPnl"] == -4 and a["equity"] == 10996
     send(c, version=1, status=409)
     # Twelve actual hours. Revisiting the same time does not double charge.
@@ -209,7 +207,7 @@ def test_order_waits_for_new_quote_marking_cost_and_restart(fixture):
     ]
     assert a["financing"] == 0.55
     send(c, "close", 2)
-    assert account(c)["position"] is not None
+    assert account(c)["positions"]
     tick(fixture, 43202, 1.102, 1.103)
     tick(fixture, 43202, 1.2, 1.3)
     assert account(c)["balance"] == 11017.45
@@ -229,7 +227,7 @@ def test_short_uses_bid_and_ask(fixture):
     send(c, "short")
     tick(fixture, 1, 1.1, 1.1003)
     a = account(c)
-    assert a["position"]["price"] == 1.1 and a["floatPnl"] == -3
+    assert a["positions"][0]["price"] == 1.1 and a["floatPnl"] == -3
     send(c, "close", 2)
     tick(fixture, 2, 1.097, 1.098)
     assert account(c)["balance"] == 11020
@@ -251,7 +249,7 @@ def test_intraminute_reversal_never_undoes_close(fixture, terms, level, why):
     tick(fixture, 0.25)
     tick(fixture, 0.50, level, level + 0.0001)
     tick(fixture, 0.75)
-    assert account(c)["position"] is None
+    assert not account(c)["positions"]
     r = c.get(URL + "/accounts/1/trades").json()
     assert len(r) == 1 and r[0]["reason"] == why and r[0]["exit"] == level
 
@@ -262,12 +260,12 @@ def test_stale_crossed_halted_and_lost_stream_never_fill(fixture):
     tick(fixture, 0)
     send(c)
     tick(fixture, 5.1)
-    assert account(c)["pending"] is None and account(c)["position"] is None
+    assert account(c)["pending"] is None and not account(c)["positions"]
     send(c)
     f.disconnect("中断")
     send(c, status=409)
     tick(fixture, 6)
-    assert not account(c)["position"]
+    assert not account(c)["positions"]
     send(c)
     tick(fixture, 7, active=False)
     assert not account(c)["pending"]
@@ -305,7 +303,7 @@ def test_stream_bars_are_corrected_without_rewriting_deals(fixture):
     f.refresh(PAIR, [official])
     assert live.read_bars(PAIR) == {BASE: official}
     assert c.get(URL + "/bars/EUR_USD").json()[0] == official
-    assert account(c)["position"]
+    assert account(c)["positions"]
     assert c.get(URL + "/bars/XXX_YYY").status_code == 404
 
 
@@ -320,35 +318,28 @@ def test_bad_candle_blocked():
         oanda.quote(row(BASE, "nan", 1.101))
 
 
-def test_account_isolation_websocket_origin_and_readonly(fixture, monkeypatch):
+def test_account_isolation_websocket_origin_and_permissions(fixture):
     c, _, _ = fixture
-    monkeypatch.setattr(
-        main,
-        "users",
-        {
-            "a": {"password": "p"},
-            "b": {"password": "p"},
-            "view": {"password": "p", "readonly": True},
-        },
-    )
-    c.auth = ("a", "p")
     create(c)
     tick(fixture, 0)
-    c.auth = ("b", "p")
+    sign_in(c, "bob", "user")
     assert c.get(URL + "/status").json()["accounts"] == []
     send(c, status=404)
     assert c.get(URL + "/accounts/1/trades").status_code == 404
     assert c.get(URL + "/accounts/1/equity").status_code == 404
-    c.auth = ("view", "p")
+    sign_in(c, "operator", "admin")
     assert c.post(URL + "/accounts", json={"symbol": PAIR}).status_code == 403
     with (
         pytest.raises(WebSocketDisconnect),
-        c.websocket_connect(URL + "/ws", headers={"origin": "https://other.invalid"}),
+        c.websocket_connect(
+            URL + "/ws?workspace=" + c.headers["X-Workspace"],
+            headers={"origin": "https://other.invalid"},
+        ),
     ):
         pass
-    c.auth = ("a", "p")
+    sign_in(c)
     with c.websocket_connect(
-        URL + "/ws",
+        URL + "/ws?workspace=" + c.headers["X-Workspace"],
         headers={"origin": "http://testserver"},
     ) as ws:
         result = ws.receive_json()
@@ -364,7 +355,7 @@ def test_invalid_symbols_and_orders(fixture):
     send(c, "close", status=409)
     send(c, terms={"stop": 0.001})
     tick(fixture, 0.25)
-    assert not account(c)["position"] and "点差" in account(c)["message"]
+    assert not account(c)["positions"] and "点差" in account(c)["message"]
 
 
 def test_restart_cache_is_view_only(fixture, monkeypatch):
@@ -428,7 +419,12 @@ def test_hidden_setup_roundtrip_and_permissions(monkeypatch, capsys):
     monkeypatch.setattr(oanda.getpass, "getpass", lambda _: "hidden-fixture")
     inputs = iter(["", "eur/usd"])
     monkeypatch.setattr("builtins.input", lambda _: next(inputs))
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("BOND_MASTER_KEY", Fernet.generate_key().decode())
     oanda.configure()
+    assert b"hidden-fixture" not in oanda.CONFIG.read_bytes()
+    assert not oanda.CONFIG.with_suffix(".env").exists()
     cfg = oanda.settings()
     assert cfg.token == "hidden-fixture" and cfg.symbols == (PAIR,)
     assert cfg.token not in capsys.readouterr().out
@@ -463,7 +459,7 @@ def test_fixed_lots_stop_out_only_on_nonpositive_equity(fixture, delta):
     send(c, terms={"lots": 10})
     tick(fixture, 1)
     a = account(c)
-    assert a["margin"] == 220 and a["position"]["leverage"] == 500
+    assert a["margin"] == 220 and a["positions"][0]["leverage"] == 500
     assert a["equity"] == 10980
     send(c, version=2, terms={"lots": 10})
     tick(fixture, 2)
@@ -508,10 +504,10 @@ def test_partial_close_fee_can_force_exit_on_same_quote(fixture):
     tick(fixture, 1)
     tick(fixture, 2, 0.99003, 0.9901)
     assert account(c)["equity"] == 1
-    send(c, "close", version=2, terms={"percent": 50})
+    send(c, "close", version=2, terms={"lots": 0.5})
     tick(fixture, 3, 0.99003, 0.9901)
     state = account(c)
     assert state["balance"] == 0 and not state["positions"]
     fills = c.get(URL + "/accounts/1/trades").json()
-    assert [r["reason"] for r in fills] == ["强制平仓", "手动平仓"]
+    assert [r["reason"] for r in fills] == ["强制平仓", "部分平仓"]
     assert fills[0]["end"] == fills[1]["end"]

@@ -18,7 +18,7 @@ import httpx
 
 REST = "https://api-fxpractice.oanda.com/v3"
 STREAM = "https://stream-fxpractice.oanda.com/v3"
-CONFIG = Path(__file__).resolve().parents[1] / "data" / "oanda.env"
+CONFIG = Path(__file__).resolve().parents[1] / "data" / "oanda.enc"
 DEFAULT = "EUR_USD,USD_JPY,GBP_USD,USD_CNH"
 MAX_AGE = 5
 WINDOW = 3600
@@ -50,8 +50,7 @@ class Settings:
 
 
 def settings():
-    values = {}
-    path = CONFIG.with_suffix(".enc")
+    path = CONFIG
     if path.exists() and not any(
         key in os.environ
         for key in ("OANDA_API_TOKEN", "OANDA_ACCOUNT_ID", "OANDA_INSTRUMENTS")
@@ -60,6 +59,8 @@ def settings():
 
         from .accounts import vault
 
+        if os.name == "posix" and path.stat().st_mode & 0o077:
+            raise FeedError("请先执行 chmod 600 data/oanda.enc 保护密钥")
         try:
             data = json.loads(vault().decrypt(path.read_bytes()))
             return validate(
@@ -67,19 +68,9 @@ def settings():
             )
         except InvalidToken:
             raise FeedError("无法解密行情配置，请检查主密钥") from None
-    if CONFIG.is_file():
-        if os.name == "posix" and CONFIG.stat().st_mode & 0o077:
-            raise FeedError("请先执行 chmod 600 data/oanda.env 保护密钥")
-        for line in CONFIG.read_text(encoding="utf-8-sig").splitlines():
-            if not line.strip() or line.lstrip().startswith("#"):
-                continue
-            key, sep, value = line.partition("=")
-            if not sep:
-                raise FeedError("请检查 data/oanda.env 的配置格式")
-            values[key.strip()] = value.strip()
 
     def read(key, default=""):
-        return os.environ.get(key, values.get(key, default)).strip()
+        return os.environ.get(key, default).strip()
 
     token = read("OANDA_API_TOKEN")
     if not token:
@@ -339,6 +330,19 @@ async def probe(cfg, transport=None):
                 break
 
 
+def save_config(cfg):
+    from .accounts import vault
+
+    payload = json.dumps(
+        {"token": cfg.token, "account": cfg.account, "symbols": cfg.symbols}
+    )
+    encoded = vault().encrypt(payload.encode())
+    CONFIG.parent.mkdir(exist_ok=True, mode=0o700)
+    with tempfile.NamedTemporaryFile(dir=CONFIG.parent, delete=False) as f:
+        f.write(encoded)
+    os.replace(f.name, CONFIG)
+
+
 def configure():
     if not sys.stdin.isatty():
         raise FeedError("请在交互终端运行 --setup")
@@ -352,19 +356,8 @@ def configure():
             tuple(s.strip().upper().replace("/", "_") for s in instruments.split(",")),
         )
     )
-    CONFIG.parent.mkdir(exist_ok=True, mode=0o700)
-    if CONFIG.with_suffix(".enc").exists():
-        from .admin import save_config
-
-        save_config(cfg)
-        print("已加密更新 data/oanda.enc，环境变量优先，重启服务后生效。")
-        return
-    with tempfile.NamedTemporaryFile(mode="w", dir=CONFIG.parent, delete=False) as f:
-        f.write(
-            f"OANDA_API_TOKEN={token}\nOANDA_ACCOUNT_ID={account}\nOANDA_INSTRUMENTS={','.join(cfg.symbols)}\n"
-        )
-    os.replace(f.name, CONFIG)
-    print("已保存到 data/oanda.env，环境变量优先，重启服务后生效。")
+    save_config(cfg)
+    print("已加密保存至 data/oanda.enc，环境变量优先，重启服务后生效。")
 
 
 def main():

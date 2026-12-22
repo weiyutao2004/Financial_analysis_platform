@@ -23,7 +23,6 @@ from sqlalchemy import (
 from . import accounts, etf, store, studio
 from . import etf_features as ft
 from . import etf_paper as paper
-from . import research_api as research
 from . import strategy_runner as runner
 from .analytics import Input
 
@@ -54,7 +53,7 @@ events = Table(
 
 class Setup(Input):
     mode: Literal["observe", "auto"] = "observe"
-    source: Literal["rule", "model", "python"] = "rule"
+    source: Literal["rule", "python"] = "rule"
     job: int | None = Field(None, ge=1, le=2147483647)
     frequency: int = Field(5, ge=1, le=250)
     limit: float = Field(80, gt=0, le=100)
@@ -78,24 +77,19 @@ def validate(db, uid, setup, a):
     cfg = studio.require(
         db, uid, setup.mode, *(["python"] if setup.source == "python" else [])
     )
-    if setup.source != "rule":
+    if setup.source == "python":
         if not setup.job:
             raise HTTPException(422, "请选择已测试策略")
-        py = setup.source == "python"
-        job = (studio.find if py else research.find)(db, uid, setup.job)
-        spec = job.plan if py else job.config
-        end = spec["end"] if py else spec["test"]["end"]
+        job = studio.find(db, uid, setup.job)
         if (
             job.status != "complete"
-            or not spec["versions"].keys() <= a["config"]["versions"].keys()
-            or end > a["day"]
+            or not job.plan["versions"].keys() <= a["config"]["versions"].keys()
+            or job.plan["end"] > a["day"]
         ):
             raise HTTPException(422, "策略未完成、日期或品种不匹配")
-        if not py and job.report["test"]["strategy"].get("blocked"):
-            raise HTTPException(422, "测试期存在未核事件")
-        setup.frequency = (
-            job.report["validation"]["spec"]["every"] if py else spec["frequency"]
-        )
+        setup.frequency = job.report["validation"]["spec"]["every"]
+    elif setup.job is not None:
+        raise HTTPException(422, "账户规则无需策略编号")
     return cfg
 
 
@@ -293,7 +287,6 @@ def advance(row, a, days, prepared):
     paper.simulate(
         a,
         paper.Action(op="advance", revision=row.revision),
-        row.owner,
         prepared=prepared,
     )
 
@@ -403,8 +396,7 @@ def tick(dep, row):
     else:
         paper.simulate(
             a,
-            paper.Action(revision=row.revision, op=setup.source, job=setup.job),
-            uid,
+            paper.Action(revision=row.revision, op="rule"),
             prepared=(cfg, inputs),
         )
         w = a["ledger"]["pending"][1]

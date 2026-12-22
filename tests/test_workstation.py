@@ -287,50 +287,6 @@ def test_cancel_and_recovery(site, monkeypatch):
     assert a.get(url).json()["status"] == "cancelled"
 
 
-def test_daily_builtin_model_uses_locked_personal_version(site, monkeypatch):
-    from test_strategy_lab import BASE, config, wait
-
-    _, new = site
-    a, b, m = map(new, ["alice", "bob", "admin"])
-    grant(m, observe=True)
-    monkeypatch.setattr(accounts, "now", lambda: D[-1] + "T12:00:00+00:00")
-    versions = publish(raw())
-    spec = config(versions=versions, models=["ridge"], allocation=70).model_dump(
-        mode="json"
-    )
-    job = a.post(BASE + "/experiments", json=spec).json()["id"]
-    path = BASE + f"/jobs/{job}"
-    assert wait(a, path)["status"] == "validated"
-    key = a.post(PAPER, json=account(versions, mode="daily", capital=100000)).json()[
-        "id"
-    ]
-    url = f"/api/automation/{key}"
-    request = {"source": "model", "mode": "observe", "job": job}
-    assert a.post(url, json=request).status_code == 422
-    assert a.post(path + "/test", json={}).status_code == 202
-    assert wait(a, path)["status"] == "complete"
-    assert b.post(url, json=request).status_code == 404
-    assert a.post(url, json=request).status_code == 200
-    assert a.post(url + "/sync", json={}).status_code == 200
-    state = a.get(url).json()
-    assert state["events"][0]["state"] == "observed", state
-    assert state["config"]["frequency"] == spec["frequency"]
-    assert sum(state["events"][0]["target"].values()) == pytest.approx(0.7)
-    assert not a.get(f"{PAPER}/{key}").json()["ledger"]["pending"]
-
-
-@pytest.mark.skipif(not runner.available(), reason="WASI image is optional")
-def test_admin_validation_is_personal(site):
-    _, new = site
-    admin, other = new("admin"), new("alice")
-    result = admin.post(ST + "?run=true", json=plan(publish(raw())))
-    assert result.is_success, result.text
-    uri = ST + "/" + str(result.json()["id"])
-    assert other.get(uri).status_code == 404
-    assert poll(admin, uri)["status"] == "validated"
-    assert admin.get(PAPER).status_code == 403
-
-
 def test_draft_versions_and_owner_scoping(site):
     _, new = site
     a, b, m = map(new, ["alice", "bob", "admin"])
@@ -346,3 +302,40 @@ def test_draft_versions_and_owner_scoping(site):
     assert a.delete(url + "/draft_personal_1?revision=2").is_success
     assert a.get(url).json() == []
     assert a.get(ST + "/" + str(saved)).json()["plan"]["source"] == SOURCE
+
+
+def test_delete_scheduled_paper_preserves_other_accounts_and_rejects_late_worker(
+    site, monkeypatch
+):
+    from sqlalchemy import select
+
+    from server import etf_paper, store
+
+    a, admin, url, path = book(site, monkeypatch)
+    b = site[1]("bob")
+    assert a.post(url, json={"mode": "auto"}).is_success
+    assert a.post(url + "/sync", json={}).is_success
+    current = a.get(path).json()
+    ident = current["id"]
+    with store.engine.connect() as db:
+        dep = db.execute(select(automation.deployments)).one()
+        assert db.execute(select(automation.events)).first()
+    row = etf_paper.find(dep.owner, ident)
+    endpoint = path + "?version=" + str(current["revision"])
+    assert b.delete(endpoint).status_code == 404
+    assert admin.delete(endpoint).status_code == 403
+    assert a.delete(path + "?version=1").status_code == 409
+    assert a.get(url).json()["active"] and a.get(url).json()["events"]
+    assert a.delete(endpoint).is_success
+    automation.persist(dep, row, False, "late update")
+    assert not automation.sweep()
+    assert a.get(url).status_code == 404 and a.get(path).status_code == 404
+    assert a.get(PAPER).json() == []
+    with store.engine.connect() as db:
+        for t in (automation.deployments, automation.events):
+            assert not db.execute(select(t)).first()
+    follow = b.post(
+        PAPER, json=account(current["config"]["versions"], mode="daily")
+    ).json()
+    assert follow["id"] > ident
+    assert not b.get("/api/automation/" + str(follow["id"])).json()["active"]

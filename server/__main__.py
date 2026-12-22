@@ -34,11 +34,11 @@ def main():
             )
         from . import accounts, store, sync
 
-        store.schema.create_all(store.engine)
+        store.initialize()
         if not accounts.PUBLIC:
             accounts.setup()
         if not {"credit", "benchmarks"}.issubset(store.market() or {}):
-            print("初次启动或数据升级，正在采集公开数据…", flush=True)
+            print("初次启动，正在采集公开数据…", flush=True)
             try:
                 sync.sync()
             except sync.SourcesUnavailable as exc:

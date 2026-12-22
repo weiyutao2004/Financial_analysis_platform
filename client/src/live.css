@@ -22,6 +22,9 @@
 }
 .hc-dialog {
   width: min(465px, 94vw);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
   max-height: 90dvh;
   border: none;
   border-radius: 10px;

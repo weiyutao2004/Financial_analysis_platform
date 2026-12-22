@@ -148,7 +148,7 @@ export function EtfAdmin() {
         <p>
           来源为易方达目录副本、etf-board 日线及交易所份额副本。首批每只最多约
           500
-          根日线，后续合并更新。失败保留旧版，开启自动维护后每小时重试。请先确认数据使用权限。
+          根日线，后续合并更新。失败保留已有数据，开启自动维护后每小时重试。请先确认数据使用权限。
         </p>
         {(msg || obj.failure || obj.notes.length > 0) && (
           <div className="strategy-info">

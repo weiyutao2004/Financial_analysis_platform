@@ -1,13 +1,12 @@
 """No external requests. Test real session cookies against a disposable database."""
 
 from datetime import date, timedelta
-from hashlib import sha256
 from time import time
 
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, insert
+from sqlalchemy import create_engine
 from starlette.websockets import WebSocketDisconnect
 from test_platform import bond
 
@@ -30,7 +29,6 @@ def site(tmp_path, monkeypatch):
     monkeypatch.setattr(
         store, "engine", create_engine("sqlite:///" + str(tmp_path / "session.db"))
     )
-    monkeypatch.setattr(main, "users", {})
     monkeypatch.setattr(accounts, "bootstrap", None)
     monkeypatch.setattr(accounts, "PUBLIC", False)
     monkeypatch.setattr(advisor, "SESSIONS", {})
@@ -114,15 +112,11 @@ def test_roles_and_login(site):
         "credit:AA:3"
     ]
     with store.engine.begin() as db:
-        db.execute(
-            insert(accounts.invites).values(
-                code=sha256(b"once").hexdigest(), expires=int(time() + 600)
-            )
-        )
-    assert sign(anon, "new-user", code="once", claim_local=True)["role"] == "user"
+        once = accounts.issue(db, 1, "admin")
+    assert sign(anon, "new-user", code=once)["role"] == "user"
     assert (
         anon.post(
-            "/api/login", json={"login": "second", "password": PWD, "code": "once"}
+            "/api/login", json={"login": "second", "password": PWD, "code": once}
         ).status_code
         == 401
     )
@@ -222,7 +216,7 @@ def test_shared_quotes_private_ledger_and_ws_revocation(site):
     states = [c.get(root + "/status").json() for c in [a, b]]
     assert states[0]["pairs"] == states[1]["pairs"]
     assert [len(s["accounts"]) for s in states] == [1, 1]
-    assert [s["accounts"][0]["position"]["side"] for s in states] == [1, -1]
+    assert [s["accounts"][0]["positions"][0]["side"] for s in states] == [1, -1]
     assert (
         b.post(root + "/accounts/1", json={"action": "close", "version": 2}).status_code
         == 404
@@ -287,12 +281,12 @@ def test_admin_feed_config_does_not_expose_secret(site, monkeypatch):
     r = c.post(path, json=config)
     assert r.is_success and config["token"] not in r.text
     assert config["token"] not in c.get(path).text
-    assert config["token"] not in oanda.CONFIG.with_suffix(".enc").read_text()
+    assert config["token"] not in oanda.CONFIG.read_text()
     assert c.post(path, json=dict(config, token="bad")).status_code == 422
     assert oanda.settings().token == config["token"]
 
 
-def test_first_run_preserves_legacy_owner(site, monkeypatch):
+def test_first_run_uses_new_workspace(site, monkeypatch):
     c, _ = site
     with store.engine.begin() as db:
         db.execute(accounts.users.delete())
@@ -300,8 +294,20 @@ def test_first_run_preserves_legacy_owner(site, monkeypatch):
     assert store.save_book("local", 0, {"bonds": [bond().model_dump(mode="json")]})
     assert c.get("/api/book").status_code == 401
     assert c.get("/api/session").json() == {"setup": True}
-    assert sign(c, "founder", code="fixture-only", claim_local=True)["role"] == "both"
-    assert c.get("/api/book").json()["version"] == 1
+    assert (
+        c.post(
+            "/api/login",
+            json={
+                "login": "founder",
+                "password": PWD,
+                "code": "fixture-only",
+                "claim_local": True,
+            },
+        ).status_code
+        == 422
+    )
+    assert sign(c, "founder", code="fixture-only")["role"] == "both"
+    assert c.get("/api/book").json()["version"] == 0
     assert (
         c.post(
             "/api/login",
@@ -320,7 +326,6 @@ def test_public_requires_mfa_and_secure_cookie(tmp_path, monkeypatch):
     monkeypatch.setattr(accounts, "PUBLIC", True)
     monkeypatch.setattr(accounts, "COOKIE", "__Host-hc")
     monkeypatch.setenv("BOND_MASTER_KEY", Fernet.generate_key().decode())
-    monkeypatch.setattr(main, "users", {"old": {"password": PWD}})
     store.schema.create_all(store.engine)
     with pytest.raises(RuntimeError):
         accounts.setup()

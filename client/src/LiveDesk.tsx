@@ -16,6 +16,7 @@ import {
   Tabs,
   Chart,
 } from "./common";
+import { DeleteSimulation } from "./DeleteSimulation";
 import { Dialog } from "./Dialog";
 import { type Terms } from "./Trading";
 import {
@@ -41,6 +42,7 @@ type Pair = {
   issue?: string;
 };
 type Position = Terms & {
+  lots: number;
   ticket: number;
   symbol: string;
   stale?: boolean;
@@ -65,10 +67,8 @@ type Account = {
   config: {
     currency: string;
     name: string;
-    lotSize?: number;
-    leverage?: number;
-    maxLeverage?: number;
-    liquidation: number;
+    lotSize: number;
+    leverage: number;
     symbol: string;
     fee: number;
     financing: number;
@@ -630,12 +630,6 @@ function Ticket({
       </div>
     );
   const c = a.config;
-  if (!c.lotSize || !c.leverage)
-    return (
-      <div className="hc-row">
-        旧版账户仅可平仓，请新建账户<button onClick={create}>开户</button>
-      </div>
-    );
   const ask = p.quote?.ask,
     bid = p.quote?.bid,
     conversion = a.conversions[symbol];
@@ -647,9 +641,9 @@ function Ticket({
     [stop, take].every((v) => v >= 0 && v <= 99);
   const m = (px: number) =>
     (lots *
-      c.lotSize! *
+      c.lotSize *
       (symbol.slice(0, 3) === c.currency ? 1 : px * conversion)) /
-    c.leverage!;
+    c.leverage;
   const submit = async (action: string) => {
     wait(true);
     fail("");
@@ -778,11 +772,17 @@ function Holdings({
   connected: boolean;
 }) {
   const [ticket, select] = useState(0),
-    [part, set] = useState(100),
+    [part, set] = useState(0),
     [busy, wait] = useState(false),
     [error, fail] = useState("");
   const cur = a.positions.find((p) => p.ticket === ticket);
-  const close = async (p: Position, percent = 100) => {
+  const available = Math.round((cur?.lots ?? 0) * 100);
+  const count = Math.round(part * 100);
+  const valid =
+    count > 0 && count <= available && Math.abs(count - part * 100) < 1e-6;
+  const partial = valid && count < available;
+  const close = async (p: Position) => {
+    if (!valid) return;
     wait(true);
     fail("");
     try {
@@ -791,7 +791,7 @@ function Holdings({
         action: "close",
         symbol: p.symbol,
         ticket: p.ticket,
-        percent,
+        lots: count / 100,
       });
       select(0);
     } catch (e) {
@@ -828,7 +828,7 @@ function Holdings({
                 </button>
               </td>
               <td>{p.side > 0 ? "买入" : "卖出"}</td>
-              <td>{fmt(p.units / (a.config.lotSize || 100000), 4)}</td>
+              <td>{fmt(p.lots, 2)}</td>
               <td className="fx-extra">{fmt(p.price, 5)}</td>
               <td className="fx-extra">
                 {p.stale ? "—" : fmt(p.exitPrice, 5)}
@@ -839,13 +839,10 @@ function Holdings({
                 <button
                   onClick={() => {
                     select(p.ticket);
-                    set(100);
+                    set(p.lots);
                     fail("");
                   }}
                 >
-                  详情
-                </button>{" "}
-                <button disabled={disabled(p)} onClick={() => close(p)}>
                   平仓
                 </button>
               </td>
@@ -855,7 +852,7 @@ function Holdings({
       </table>
       {cur && (
         <Dialog
-          title={pairName(cur.symbol) + "　#" + cur.ticket}
+          title={"平仓 · " + pairName(cur.symbol) + "　#" + cur.ticket}
           close={() => select(0)}
         >
           <div className="hc-form">
@@ -898,20 +895,46 @@ function Holdings({
                 {fmt(cur.financing)} / {fmt(cur.fees)}
               </b>
             </div>
-            <Field
-              title="平仓比例 (%)"
-              min={0.01}
-              max={100}
-              value={part}
-              onChange={set}
-            />
+            <div className="hc-row">
+              <Field
+                title="平仓手数"
+                min={0.01}
+                max={cur.lots}
+                step="0.01"
+                value={part}
+                onChange={set}
+              />
+              {[25, 50, 75, 100].map((pct) => {
+                const size = Math.floor((available * pct) / 100);
+                return (
+                  <button
+                    key={pct}
+                    disabled={!size}
+                    onClick={() => set(size / 100)}
+                  >
+                    {pct === 100 ? "全部" : pct + "%"}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="hc-row">
+              当前持仓 / 平仓后剩余
+              <b className="hc-end">
+                {fmt(cur.lots, 2)} /{" "}
+                {valid ? fmt((available - count) / 100, 2) : "—"} 手
+              </b>
+            </div>
+            <small>按下一笔有效报价成交。每次平仓单独收取平仓费。</small>
+            {!valid && (
+              <p className="warning">手数按 0.01 递增，不能超过持仓。</p>
+            )}
             {error && <p className="warning">{error}</p>}
             <button
               className="primary"
-              onClick={() => close(cur, part)}
-              disabled={disabled(cur) || !(part > 0 && part <= 100)}
+              onClick={() => close(cur)}
+              disabled={disabled(cur) || !valid}
             >
-              确认平仓
+              {partial ? "确认部分平仓" : "确认全部平仓"}
             </button>
           </div>
         </Dialog>
@@ -1026,9 +1049,11 @@ function Fills({ a, digits }: { a: Account; digits: number }) {
     "触发原因",
     "报价间隔",
     "结算汇率",
+    "平仓手数",
+    "持仓编号",
   ];
   const values = (r: Deal) => [
-    pairName(r.symbol || a.config.symbol),
+    pairName(r.symbol),
     clock(r.day),
     r.side > 0 ? "做多" : "做空",
     r.price,
@@ -1039,7 +1064,9 @@ function Fills({ a, digits }: { a: Account; digits: number }) {
     r.balance,
     r.reason,
     r.gap ? "有" : "无",
-    r.conversion ?? 1,
+    r.conversion,
+    r.lots,
+    r.ticket,
   ];
   return (
     <Panel
@@ -1052,7 +1079,6 @@ function Fills({ a, digits }: { a: Account; digits: number }) {
                 [
                   ...columns,
                   "结算币种",
-                  "编号",
                   "数量",
                   "入场Bid",
                   "入场Ask",
@@ -1067,7 +1093,6 @@ function Fills({ a, digits }: { a: Account; digits: number }) {
                 ...rows.map((r) => [
                   ...values(r),
                   a.config.currency,
-                  r.ticket,
                   r.units,
                   r.entryBid,
                   r.entryAsk,
@@ -1075,8 +1100,8 @@ function Fills({ a, digits }: { a: Account; digits: number }) {
                   r.exitAsk,
                   r.allocation,
                   r.margin,
-                  r.native ?? r.units * r.side * (r.exit - r.price),
-                  r.fees ?? 2 * a.config.fee,
+                  r.native,
+                  r.fees,
                   r.financing,
                 ]),
               ])
@@ -1104,7 +1129,7 @@ function Fills({ a, digits }: { a: Account; digits: number }) {
                     <td key={j}>
                       {j === 7
                         ? money(r.pnl)
-                        : typeof v === "number" && j !== 6
+                        : typeof v === "number" && j !== 6 && j !== 13
                           ? fmt(
                               v,
                               j === 11
@@ -1155,7 +1180,10 @@ export function LiveDesk({ initial }: { initial?: number }) {
   }, [id]);
   const [guide, toggle] = useState(false);
   const keys = Object.keys(s?.pairs ?? {});
-  const accounts = s?.accounts ?? [];
+  const [removed, hide] = useState<number[]>([]);
+  const accounts = (s?.accounts ?? []).filter(
+    (row) => !removed.includes(row.id),
+  );
   const selected = accounts.find((a) => a.id === id);
   const a = selected ?? (id === 0 ? accounts[0] : undefined);
   const symbol =
@@ -1216,6 +1244,11 @@ export function LiveDesk({ initial }: { initial?: number }) {
               choose("持仓");
             }}
           >
+            {!a && (
+              <option value="" disabled>
+                切换已有账户
+              </option>
+            )}
             {accounts.map((c) => (
               <option key={c.id} value={c.id}>
                 #{c.id} {c.config.name} · {c.config.currency}
@@ -1225,13 +1258,7 @@ export function LiveDesk({ initial }: { initial?: number }) {
         )}
         {a && (
           <small className="fx-extra">
-            {a.config.lotSize ? (
-              <>
-                {a.config.leverage}×　每手 {fmt(a.config.lotSize, 0)} 单位
-              </>
-            ) : (
-              "旧版账户"
-            )}
+            {a.config.leverage}×　每手 {fmt(a.config.lotSize, 0)} 单位
           </small>
         )}
         <small
@@ -1241,6 +1268,20 @@ export function LiveDesk({ initial }: { initial?: number }) {
           ● {status}
         </small>
         <button onClick={() => toggle(true)}>账户规则</button>
+        {a && (
+          <DeleteSimulation
+            key={a.id}
+            path="live/accounts"
+            id={a.id}
+            version={a.version}
+            name={a.config.name || a.config.currency}
+            done={() => {
+              hide((list) => [...list, a.id]);
+              select(0);
+              choose("持仓");
+            }}
+          />
+        )}
         <button disabled={!eligible.length} onClick={() => open(true)}>
           ＋ 开户
         </button>
@@ -1263,18 +1304,12 @@ export function LiveDesk({ initial }: { initial?: number }) {
             {a && (
               <>
                 <b>
-                  {a.config.currency}　
-                  {a.config.leverage ?? a.config.maxLeverage}×　
-                  {a.config.lotSize
-                    ? "权益 ≤ 0 时全部强平"
-                    : "强平线 " + a.config.liquidation + "%"}
+                  {a.config.currency}　{a.config.leverage}×　权益 ≤ 0 时全部强平
                 </b>
-                {a.config.lotSize && (
-                  <p>
-                    每手 {fmt(a.config.lotSize, 0)} 单位基础货币 · 初始保证金率{" "}
-                    {fmt(100 / a.config.leverage!, 3)}%
-                  </p>
-                )}
+                <p>
+                  每手 {fmt(a.config.lotSize, 0)} 单位基础货币 · 初始保证金率{" "}
+                  {fmt(100 / a.config.leverage, 3)}%
+                </p>
                 <p>
                   单边每笔费用 {fmt(a.config.fee)} · 年持仓费{" "}
                   {a.config.financing}%

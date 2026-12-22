@@ -160,38 +160,13 @@ class Span(Input):
     end: date
 
 
-class Experiment(Dataset):
-    name: str = Field("ETF", min_length=1, max_length=60)
+class SampleSet(Dataset):
     train: Span
     validation: Span
     test: Span
     horizon: Literal[1, 5, 10, 20] = 5
     target: Literal["excess", "return", "outperform", "up", "drawdown"] = "excess"
-    mode: Literal["fixed", "expanding", "rolling"] = "fixed"
-    width: int = Field(120, ge=30, le=2500)
     embargo: int = Field(0, ge=0, le=60)
-    models: list[
-        Literal["linear", "ridge", "lasso", "elastic", "logistic", "forest", "lightgbm"]
-    ] = Field(default_factory=lambda: ["ridge"], min_length=1, max_length=6)
-    seed: int = Field(42, ge=0, le=2147483647)
-    alpha: float = Field(1, ge=0.000001, le=1e5)
-    depth: int = Field(3, ge=1, le=10)
-    trees: int = Field(60, ge=5, le=250)
-    grid: bool = False
-    threshold: float = Field(0, ge=-1, le=1)
-    allocation: float = Field(80, gt=0, le=100)
-    frequency: int = Field(5, ge=1, le=250)
-    capital: float = Field(100000, ge=1000, le=1e10)
-    commission: float = Field(1, ge=0, le=100)
-    minimum: float = Field(0, ge=0, le=100)
-    slippage: float = Field(2, ge=0, le=200)
-    spreadCost: float = Field(1, ge=0, le=200)
-    lot: int = Field(100, ge=1, le=10000)
-    participation: float = Field(1, gt=0, le=100)
-
-    @property
-    def classification(self):
-        return self.target in ("up", "outperform")
 
     @model_validator(mode="after")
     def ordered(self):
@@ -208,16 +183,6 @@ class Experiment(Dataset):
             )
         ):
             raise ValueError("分区重叠或倒置")
-        if len(set(self.models)) != len(self.models):
-            raise ValueError("重复模型")
-        for model in self.models:
-            if (
-                model not in ("forest", "lightgbm")
-                and (model == "logistic") != self.classification
-            ):
-                raise ValueError("目标和模型不匹配")
-        if self.classification and not 0 <= self.threshold <= 1:
-            raise ValueError("概率阈值无效")
         return self
 
 

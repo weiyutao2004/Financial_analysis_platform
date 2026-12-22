@@ -1,5 +1,6 @@
 """Host-side contract for sequential WASI strategies. Only JSON crosses the boundary."""
 
+import hashlib
 import importlib.util
 import json
 import math
@@ -16,7 +17,6 @@ from pydantic import Field, StringConstraints, model_validator
 from . import etf_features as ft
 from .analytics import Input
 from .etf_backtest import Ledger, Strategy, perf
-from .etf_models import digest
 from .etf_research import Selection
 from .install_runtime import RUNTIME, command
 
@@ -175,18 +175,20 @@ class Sandbox:
         return response
 
 
+def digest(obj):
+    return hashlib.sha256(
+        json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    ).hexdigest()
+
+
 def configuration(plan, spec):
-    return ft.Experiment(
-        **plan.model_dump(
-            exclude={"project", "source", "start", "end", "testFrom", "trainFrom"}
-        ),
+    return ft.SampleSet(
+        **plan.model_dump(include={"symbol", "benchmark", "snapshot", "versions"}),
         train={"start": plan.trainFrom, "end": plan.start - timedelta(days=1)},
         validation={"start": plan.start, "end": plan.testFrom - timedelta(days=1)},
         test={"start": plan.testFrom, "end": plan.end},
-        models=["logistic"] if spec.target in ("up", "outperform") else ["ridge"],
         horizon=spec.horizon,
         target=spec.target,
-        frequency=spec.every,
         factors=[ft.Feature(key=k, window=n, lag=l) for k, n, l in spec.features],
     )
 
@@ -327,7 +329,7 @@ def run(plan, calendar, check=lambda: None, locked=None):
             raise ValueError("所选区间共同交易日不足")
 
         def stats(k):
-            return perf([r[k] for r in series], cfg.capital, [r["d"] for r in series])
+            return perf([r[k] for r in series], plan.capital, [r["d"] for r in series])
 
         return {
             "stats": stats("nav"),

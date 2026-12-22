@@ -1,3 +1,4 @@
+import { DeleteSimulation } from "./DeleteSimulation";
 import { useEffect, useState } from "react";
 import { api, Panel, Metrics, fmt, download, Export } from "./common";
 import {
@@ -17,7 +18,6 @@ import {
   Trades,
   saveJson,
   type Data,
-  type Job,
   type Order,
 } from "./ResearchLab";
 import { tr } from "./i18n";
@@ -86,7 +86,6 @@ const states: Record<string, string> = {
   unfilled: "未成交",
   python: "Python",
   manual: "手动",
-  model: "模型",
   rule: "规则",
 };
 import type { Access, Revision, PaperEntry } from "./Studio";
@@ -113,7 +112,6 @@ export function EtfPaper({ mode, initial, project, remember }: PaperProps) {
   }, [scheduled.value?.active]);
   const data = useGet<Data>(base + "datasets", rev),
     acc = useGet<Account>(key ? path + "/" + key : "", rev);
-  const jobs = useGet<Job[]>(base + "experiments", rev);
   function change(n: number) {
     choose(n);
     remember(n);
@@ -152,6 +150,20 @@ export function EtfPaper({ mode, initial, project, remember }: PaperProps) {
           ＋ 新建账户
         </button>
         <button onClick={() => set(rev + 1)}>刷新</button>
+        {acc.value && (
+          <DeleteSimulation
+            key={key}
+            path={path}
+            name={acc.value.config.name}
+            id={acc.value.id}
+            version={acc.value.revision}
+            disabled={busy}
+            done={() => {
+              change(accounts?.find((row) => row.id !== key)?.id ?? 0);
+              set((v) => v + 1);
+            }}
+          />
+        )}
         <span className="muted">CNY · 现金账户 · 仅模拟</span>
       </div>
       {(msg || scheduled.error || data.error || list.error || acc.error) && (
@@ -163,14 +175,7 @@ export function EtfPaper({ mode, initial, project, remember }: PaperProps) {
         !key &&
         data.value &&
         (Object.keys(data.value.quotes).length ? (
-          <Create
-            mode={mode}
-            initial={initial?.symbols}
-            termsIn={initial?.costs}
-            obj={data.value}
-            submit={run}
-            busy={busy}
-          />
+          <Create mode={mode} obj={data.value} submit={run} busy={busy} />
         ) : (
           <p>请管理员先下载 ETF 日线。</p>
         ))}
@@ -179,9 +184,6 @@ export function EtfPaper({ mode, initial, project, remember }: PaperProps) {
           key={key + "-" + scheduled.value.active}
           deployment={scheduled.value}
           a={acc.value}
-          initial={initial?.version}
-          model={initial?.model}
-          jobs={jobs.value || []}
           refresh={() => set((r) => r + 1)}
           project={project}
         />
@@ -190,7 +192,6 @@ export function EtfPaper({ mode, initial, project, remember }: PaperProps) {
         <Workspace
           key={key}
           a={acc.value}
-          jobs={jobs.value || []}
           busy={busy || !!(url && (!scheduled.value || scheduled.value.active))}
           submit={run}
         />
@@ -204,28 +205,21 @@ function Create({
   submit,
   busy,
   mode,
-  initial,
-  termsIn,
 }: FormProps & {
   obj: Data;
   mode: string;
-  initial?: string[];
-  termsIn?: MapN;
 }) {
   const codes = Object.keys(obj.quotes);
   const [name, edit] = useState("ETF · 01"),
     [start, date] = useState(""),
     [rule, select] = useState("fixed");
   const [symbols, pick] = useState(
-    initial?.every((k) => codes.includes(k))
-      ? initial
-      : ["511090", "511360"].filter((c) => codes.includes(c)).length === 2
-        ? ["511090", "511360"]
-        : codes.slice(0, 2),
+    ["511090", "511360"].filter((c) => codes.includes(c)).length === 2
+      ? ["511090", "511360"]
+      : codes.slice(0, 2),
   );
   const [terms, update] = useState<MapN>({
     ...costs,
-    ...termsIn,
     lookback: 20,
     change: 5,
     threshold: -3,
@@ -370,27 +364,14 @@ function Create({
     </Panel>
   );
 }
-function Workspace({
-  a,
-  jobs,
-  submit,
-  busy,
-}: FormProps & { a: Account; jobs: Job[] }) {
+function Workspace({ a, submit, busy }: FormProps & { a: Account }) {
   const x = a.series.at(-1)!,
     symbols = Object.keys(x.positions),
     daily = a.config.mode === "daily",
     pending = !!a.ledger.pending;
-  const eligible = jobs.filter(
-    (j) =>
-      j.status === "complete" &&
-      symbols.includes(j.config.symbol) &&
-      symbols.includes(j.config.benchmark) &&
-      a.day > j.config.validation.end,
-  );
   const [w, set] = useState<MapN>(
-      Object.fromEntries(symbols.map((c) => [c, 0])),
-    ),
-    [job, choose] = useState(0);
+    Object.fromEntries(symbols.map((c) => [c, 0])),
+  );
   const total = Object.values(w).reduce((v, t) => v + t, 0);
   const run = (op: string, p = {}) =>
     submit({ op, revision: a.revision, ...p });
@@ -492,24 +473,9 @@ function Workspace({
               <button disabled={busy} onClick={() => run("rule")}>
                 规则调仓 · {rules[a.config.rule]}
               </button>
-              <select value={job} onChange={(e) => choose(+e.target.value)}>
-                <option value={0}>选择已测试模型</option>
-                {eligible.map((j) => (
-                  <option key={j.id} value={j.id}>
-                    #{j.id} {j.config.name} · {j.config.symbol} /{" "}
-                    {j.config.benchmark}
-                  </option>
-                ))}
-              </select>
-              <button
-                disabled={!eligible.some((j) => j.id === job) || busy}
-                onClick={() => run("model", { job })}
-              >
-                模型调仓
-              </button>
             </div>
             <p className="muted">
-              每次提交替换整个组合的目标权重，未分配部分保留现金。模型需匹配账户品种且回放日期晚于验证集。历史回放仅供复核。
+              每次提交替换整个组合的目标权重，未分配部分保留现金。历史回放仅供复核。
             </p>
           </>
         )}
@@ -617,17 +583,11 @@ export const eventLabels: Record<string, string> = {
 function Schedule({
   deployment: d,
   a,
-  initial,
-  model,
-  jobs,
   refresh,
   project,
 }: {
   deployment: Deployment;
   a: Account;
-  initial?: number;
-  model?: number;
-  jobs: Job[];
   refresh: () => void;
   project: PaperProps["project"];
 }) {
@@ -636,8 +596,8 @@ function Schedule({
   const [cfg, change] = useState<Setup>(
     d.config ?? {
       mode: "observe",
-      source: initial ? "python" : model ? "model" : "rule",
-      job: initial ?? model ?? null,
+      source: "rule",
+      job: null,
       frequency: 5,
       limit: 80,
       reserve: 5,
@@ -711,14 +671,10 @@ function Schedule({
       {(msg || d.message) && (
         <p className={msg ? "warning" : "strategy-info"}>{msg || d.message}</p>
       )}
-      <details className="explain" open={!!(initial || model) && !d.active}>
+      <details className="explain">
         <summary>
           {d.active ? "查看运行设置" : "配置每日计划"} ·{" "}
-          {cfg.source === "rule"
-            ? rules[a.config.rule]
-            : cfg.source === "model"
-              ? "内置模型"
-              : "Python"}{" "}
+          {cfg.source === "rule" ? rules[a.config.rule] : "Python"}{" "}
           {cfg.job ? "#" + cfg.job : ""}
         </summary>
         <fieldset disabled={busy || d.active} className="plan">
@@ -740,7 +696,6 @@ function Schedule({
                 onChange={(e) => set({ source: e.target.value, job: null })}
               >
                 <option value="rule">账户规则</option>
-                <option value="model">内置模型</option>
                 <option value="python">Python 策略</option>
               </select>
             </label>
@@ -752,33 +707,17 @@ function Schedule({
                   onChange={(e) => set({ job: +e.target.value || null })}
                 >
                   <option value="">选择匹配版本</option>
-                  {cfg.source === "python"
-                    ? versions.value
-                        ?.filter(
-                          (r) =>
-                            r.status === "complete" &&
-                            eligible(r.symbol, r.benchmark, r.end),
-                        )
-                        .map((r) => (
-                          <option key={r.id} value={r.id}>
-                            #{r.id} {r.name}
-                          </option>
-                        ))
-                    : jobs
-                        .filter(
-                          (r) =>
-                            r.status === "complete" &&
-                            eligible(
-                              r.config.symbol,
-                              r.config.benchmark,
-                              r.config.test.end,
-                            ),
-                        )
-                        .map((r) => (
-                          <option key={r.id} value={r.id}>
-                            #{r.id} {r.config.name}
-                          </option>
-                        ))}
+                  {versions.value
+                    ?.filter(
+                      (r) =>
+                        r.status === "complete" &&
+                        eligible(r.symbol, r.benchmark, r.end),
+                    )
+                    .map((r) => (
+                      <option key={r.id} value={r.id}>
+                        #{r.id} {r.name}
+                      </option>
+                    ))}
                 </select>
               </label>
             )}

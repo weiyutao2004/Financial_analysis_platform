@@ -1,9 +1,11 @@
 import { useState } from "react";
+import { DeleteSimulation } from "./DeleteSimulation";
 import { Panel, fmt } from "./common";
 import { useGet, Grid } from "./EtfShared";
 import { pairName, type Pair } from "./cross";
 
 type Broker = {
+  version: number;
   id: number;
   equity: number;
   day?: string;
@@ -12,6 +14,7 @@ type Broker = {
   stale: boolean;
 };
 type Paper = {
+  revision: number;
   id: number;
   name: string;
   day: string;
@@ -19,6 +22,7 @@ type Paper = {
   mode: string;
 };
 type Daily = {
+  version: number;
   id: number;
   day: string;
   equity: number;
@@ -36,6 +40,8 @@ export function AccountsDesk({
   const rows = [
     ...(live.value?.accounts ?? []).map((a) => ({
       page: "盘中模拟",
+      path: "live/accounts",
+      version: a.version,
       id: a.id,
       title: a.config.name,
       type: "外汇 · 盘中",
@@ -48,6 +54,8 @@ export function AccountsDesk({
       .filter((a) => a.mode === "daily")
       .map((a) => ({
         page: "ETF 模拟盘",
+        path: "etf-paper",
+        version: a.revision,
         id: a.id,
         title: a.name,
         type: "债券 ETF · 日线",
@@ -60,6 +68,8 @@ export function AccountsDesk({
       .filter((a) => a.config.kind === "paper")
       .map((a) => ({
         page: "个人模拟盘",
+        path: "lab/accounts",
+        version: a.version,
         id: a.id,
         title: pairName(a.config),
         type: "外汇 · 日度",
@@ -94,15 +104,26 @@ export function AccountsDesk({
         )}
         {rows.length ? (
           <Grid
+            cls="sim-accounts"
             headers={["账户", "市场", "估值日期", "权益", "币种", "状态", ""]}
             rows={rows.map((r) => [
-              r.title + " #" + r.id,
+              (r.title || r.currency) + " #" + r.id,
               r.type,
               r.day || "—",
               fmt(r.nav),
               r.currency,
               r.state,
-              <button onClick={() => open(r.page, r.id)}>进入账户 →</button>,
+              <div className="tools">
+                <button onClick={() => open(r.page, r.id)}>进入账户 →</button>
+                <DeleteSimulation
+                  key={r.path + r.id}
+                  path={r.path}
+                  id={r.id}
+                  name={r.type + " · " + (r.title || r.currency)}
+                  version={r.version}
+                  done={() => refresh((v) => v + 1)}
+                />
+              </div>,
             ])}
           />
         ) : (

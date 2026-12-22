@@ -10,6 +10,7 @@ from sqlalchemy import (
     Table,
     create_engine,
     insert,
+    inspect,
     select,
     update,
 )
@@ -47,6 +48,7 @@ simulations = Table(
     Column("kind", String, nullable=False),
     Column("version", Integer, nullable=False),
     Column("payload", JSON, nullable=False),
+    sqlite_autoincrement=True,
 )
 research_log = Table(
     "research_log",
@@ -86,6 +88,18 @@ def versions():
                 .limit(50)
             ).mappings()
         ]
+
+
+def initialize():
+    # Refuse incompatible layouts before creating tables or starting workers.
+    # Never reset a database on the operator's behalf.
+    with engine.begin() as db:
+        tables = set(inspect(db).get_table_names())
+        if {"user_invites", "etf_experiments"} & tables:
+            raise RuntimeError(
+                "此数据库不兼容 v0.17。请保留原库，使用空数据库重新部署。"
+            )
+        schema.create_all(db)
 
 
 def save_market(data):

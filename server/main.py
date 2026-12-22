@@ -1,10 +1,7 @@
 import asyncio
 import csv
 import io
-import json
 import logging
-import os
-import secrets
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
@@ -53,9 +50,6 @@ from .live import Feed
 from .live import router as live_router
 from .sync import SourcesUnavailable, sync
 
-# BOND_USERS is an explicit compatibility option for local API clients only.
-users = json.loads(os.getenv("BOND_USERS", "{}")) if not accounts.PUBLIC else {}
-
 
 async def expire_sessions():
     while True:
@@ -71,7 +65,7 @@ async def expire_sessions():
 
 @asynccontextmanager
 async def lifespan(app):
-    store.schema.create_all(store.engine)
+    store.initialize()
     if accounts.PUBLIC:
         accounts.setup()
     app.state.feed = Feed()
@@ -83,8 +77,6 @@ async def lifespan(app):
     app.state.maintenance.start()
     app.state.etf = etf.Worker()
     app.state.etf.start()
-    app.state.experiments = research_api.Worker()
-    app.state.experiments.start()
     app.state.studio = studio.Worker()
     app.state.studio.start()
     sweep = asyncio.create_task(expire_sessions())
@@ -94,7 +86,6 @@ async def lifespan(app):
         sweep.cancel()
         await asyncio.gather(sweep, return_exceptions=True)
         await app.state.studio.stop()
-        await app.state.experiments.stop()
         await app.state.etf.stop()
         await app.state.dashboard.stop()
         await app.state.maintenance.stop()
@@ -115,26 +106,6 @@ app.add_middleware(GZipMiddleware, minimum_size=1500)
 async def invalid(request, exc):
     # Do not reflect request bodies (passwords, uploaded files or API keys).
     return JSONResponse({"detail": "参数格式有误，请检查输入"}, 422)
-
-
-def identity(request):
-    import base64
-
-    if accounts.PUBLIC or not users:
-        return None
-    try:
-        scheme, encoded = request.headers.get("authorization", "").split()
-        user, pwd = base64.b64decode(encoded, validate=True).decode().split(":", 1)
-        if (
-            scheme.lower() == "basic"
-            and pwd
-            and secrets.compare_digest(users[user]["password"].encode(), pwd.encode())
-            and not accounts.claimed(user)
-        ):
-            return user
-    except (ValueError, KeyError, UnicodeError):
-        pass
-    return None
 
 
 def same_site(request):
@@ -191,37 +162,7 @@ def authorize(request):
         request.state.model_scope = item["scope"]
         request.state.server_ai = not accounts.PUBLIC and item["role"] == "both"
     else:
-        user = identity(request)
-        if user is None:
-            return 401, "请登录"
-        cfg = users[user]
-        if (
-            admin
-            or path.startswith(
-                (
-                    "/api/research/v1/",
-                    "/api/etf-paper",
-                    "/api/studio",
-                    "/api/automation",
-                )
-            )
-            or path in ("/api/close-account", "/api/resume")
-            or path in ("/api/preferences", "/api/password", "/api/logout")
-            or (
-                write
-                and cfg.get("readonly")
-                and (
-                    path in ("/api/book", "/api/training", "/api/arena")
-                    or path.startswith(
-                        ("/api/lab/", "/api/live/", "/api/training/", "/api/arena/")
-                    )
-                )
-            )
-        ):
-            return 403, "此账号没有操作权限"
-        request.state.user = user
-        request.state.model_scope = user
-        request.state.server_ai = bool(cfg.get("server_ai"))
+        return 401, "请登录"
 
 
 @app.middleware("http")
@@ -483,20 +424,15 @@ app.include_router(live_router)
 @app.websocket("/api/live/ws")
 async def live_socket(ws: WebSocket):
     item = accounts.identify(ws)
-    user = item["uid"] if item else identity(ws)
     if (
-        not user
+        not item
         or not same_site(ws)
-        or (
-            item
-            and (
-                item["role"] == "admin"
-                or ws.query_params.get("workspace") != item["id"]
-            )
-        )
+        or item["role"] == "admin"
+        or ws.query_params.get("workspace") != item["id"]
     ):
         await ws.close(code=1008)
         return
+    user = item["uid"]
     if user in ws.app.state.feed.ledger.frozen:
         await ws.close(code=1008)
         return
@@ -510,7 +446,7 @@ async def live_socket(ws: WebSocket):
             else:
                 message = await asyncio.to_thread(ws.app.state.feed.status, user)
             if user in ws.app.state.feed.ledger.frozen or (
-                item and accounts.identify(ws) is not item
+                accounts.identify(ws) is not item
             ):
                 await ws.close(code=1008)
                 break

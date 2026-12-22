@@ -137,16 +137,11 @@ def prepare_client():
 
 
 def running(port):
-    """Only reuse this app's HTTP service, including its login challenge."""
+    """Only reuse this app's HTTP service."""
     connection = http.client.HTTPConnection(HOST, port, timeout=3)
     try:
         connection.request("GET", "/")
         response = connection.getresponse()
-        if (
-            response.status == 401
-            and response.getheader("WWW-Authenticate") == 'Basic realm="BondDesk"'
-        ):
-            return True
         if (
             response.status == 200
             and "<title>衡川研究 · 多市场终端</title>".encode() in response.read(16384)

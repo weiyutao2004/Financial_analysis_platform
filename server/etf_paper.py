@@ -9,8 +9,6 @@ from sqlalchemy import JSON, Column, Integer, String, Table, func, select, updat
 
 from . import accounts, etf, store
 from . import etf_features as ft
-from . import etf_models as ml
-from . import research_api as research
 from .analytics import Input
 from .etf_backtest import Ledger, Strategy, signal
 
@@ -22,6 +20,7 @@ books = Table(
     Column("owner", String, index=True, nullable=False),
     Column("revision", Integer, nullable=False),
     Column("payload", JSON, nullable=False),
+    sqlite_autoincrement=True,
 )
 SH = timezone(timedelta(hours=8))
 
@@ -33,10 +32,9 @@ class Open(Strategy):
 
 class Action(Input):
     revision: int = Field(ge=1)
-    op: Literal["advance", "manual", "rule", "model", "cancel"]
+    op: Literal["advance", "manual", "rule", "cancel"]
     steps: int = Field(1, ge=1, le=250)
     weights: dict[str, float] = Field(default_factory=dict, max_length=8)
-    job: int | None = Field(None, ge=1, le=2147483647)
 
 
 def fresh(cfg):
@@ -132,7 +130,7 @@ def late(stamp, d):
     )
 
 
-def simulate(a, cmd, uid, *, prepared=None):
+def simulate(a, cmd, *, prepared=None):
     cfg = Open.model_validate(a["config"])
     daily = cfg.mode == "daily"
     if daily:
@@ -230,34 +228,7 @@ def simulate(a, cmd, uid, *, prepared=None):
                     "rule": cfg.rule,
                     "snapshot": cfg.snapshot,
                 }
-            else:
-                if not cmd.job:
-                    raise ValueError("请选择已测试的实验")
-                with store.engine.connect() as db:
-                    job = research.find(db, uid, cmd.job)
-                model = ft.Experiment.model_validate(job.config)
-                if (
-                    job.status != "complete"
-                    or not model.versions.keys() <= cfg.versions.keys()
-                    or d <= str(model.validation.end)
-                ):
-                    raise ValueError("需匹配品种且账户日期晚于验证期")
-                frozen = ft.panel(model, job.calendar)
-                view = ft.Panel(
-                    data,
-                    days,
-                    ft.rates(store.market(cfg.snapshot))
-                    if cfg.snapshot
-                    else frozen.curves,
-                )
-                detail = ml.latest(
-                    model, view, job.report["validation"], days.index(d), frozen
-                )
-                target = detail.pop("target")
-                detail["job"] = job.id
-                detail["snapshot"] = cfg.snapshot or model.snapshot
             if daily:
-                # A lengthy model fit may itself cross the auction cutoff.
                 now = accounts.now()
             book.pending = (d, target)
             a["signals"].append(
@@ -309,6 +280,7 @@ def listing(request: Request):
         return [
             {
                 "id": r.id,
+                "revision": r.revision,
                 "name": r.payload["config"]["name"],
                 "mode": r.payload["config"]["mode"],
                 "day": r.payload["day"],
@@ -351,6 +323,31 @@ def detail(ident: int, request: Request):
     return response(find(request.state.user, ident))
 
 
+@router.delete("/{ident}")
+def remove(ident: int, version: int, request: Request):
+    from . import automation, studio
+
+    uid = request.state.user
+    # Serialize with activation. Take the plan lock before the book, as in
+    # automation.persist. A late worker must match an active plan to write.
+    with studio.mutations, store.engine.begin() as db:
+        owned = (books.c.owner == uid) & (books.c.id == ident)
+        for table in (automation.deployments, automation.events):
+            db.execute(
+                table.delete().where(table.c.book == ident, table.c.owner == uid)
+            )
+        if (
+            db.execute(
+                books.delete().where(owned, books.c.revision == version)
+            ).rowcount
+            != 1
+        ):
+            if db.scalar(select(books.c.id).where(owned)):
+                raise HTTPException(409, "账户已变更，请刷新")
+            raise HTTPException(404, "账户不存在")
+    return {"ok": True}
+
+
 @router.post("/{ident}")
 def action(ident: int, body: Action, request: Request):
     from . import automation
@@ -362,7 +359,7 @@ def action(ident: int, body: Action, request: Request):
     if row.revision != body.revision:
         raise HTTPException(409, "账户已变更，请刷新")
     try:
-        simulate(row.payload, body, uid)
+        simulate(row.payload, body)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     with store.engine.begin() as db:

@@ -46,20 +46,14 @@ sessions = {}
 lock = threading.RLock()
 auth_lock = threading.Lock()
 attempts = deque()
-invites = Table(
-    "user_invites",
-    store.schema,
-    Column("code", String, primary_key=True),
-    Column("expires", Integer, nullable=False),
-)
 receipts = Table(
     "invite_records",
     store.schema,
     Column("ident", String, primary_key=True),
     Column("digest", String, unique=True, nullable=False),
-    Column("suffix", String),
-    Column("issuer", String),
-    Column("created", Integer),
+    Column("suffix", String, nullable=False),
+    Column("issuer", String, nullable=False),
+    Column("created", Integer, nullable=False),
     Column("expires", Integer, nullable=False),
     Column("used", Integer),
     Column("member", String),
@@ -101,13 +95,6 @@ def any_user():
         return db.scalar(select(users.c.uid).limit(1)) is not None
 
 
-def claimed(owner):
-    # A legacy owner can be attached to a login. Its old local credentials
-    # must then stop working even if BOND_USERS was left configured.
-    with store.engine.connect() as db:
-        return db.scalar(select(users.c.uid).where(users.c.uid == owner)) is not None
-
-
 def setup():
     global bootstrap
     if PUBLIC:
@@ -141,17 +128,15 @@ class Login(BaseModel, extra="forbid"):
     password: SecretStr = Field(min_length=1, max_length=160)
     otp: str = Field(default="", max_length=8)
     code: SecretStr | None = Field(default=None, max_length=100)
-    claim_local: bool = False
 
 
-def create(db, body, role="user", otp=None, claim=None):
+def create(db, body, role="user", otp=None):
     pwd = body.password.get_secret_value()
     if len(pwd) < 10 or not pwd.strip():
         raise HTTPException(422, "密码至少 10 个字符")
     if PUBLIC and role != "user" and not otp:
         raise HTTPException(422, "公网管理员须启用二次验证")
-    # A legacy owner may be bound once, only via CLI or the initial local setup.
-    uid = claim or "u:" + secrets.token_hex(16)
+    uid = "u:" + secrets.token_hex(16)
     db.execute(
         insert(users).values(
             uid=uid,
@@ -248,15 +233,11 @@ def _login(body, request, response, ticket):
             )
             if not init:
                 digest = sha256(code.encode()).hexdigest()
-                expiry = db.scalar(
-                    select(invites.c.expires).where(invites.c.code == digest)
-                )
                 if (
-                    expiry is None
-                    or db.execute(
-                        invites.delete().where(
-                            invites.c.code == digest, invites.c.expires > time()
-                        )
+                    db.execute(
+                        update(receipts)
+                        .where(receipts.c.digest == digest, available())
+                        .values(used=int(time()))
                     ).rowcount
                     != 1
                 ):
@@ -266,18 +247,16 @@ def _login(body, request, response, ticket):
                     db,
                     body,
                     "both" if init else "user",
-                    claim="local" if init and body.claim_local else None,
                 )
             except IntegrityError:
                 raise HTTPException(409, "账号已被使用") from None
             if init:
                 bootstrap = None
             else:
-                receipt(db, digest, expiry)
                 db.execute(
                     update(receipts)
                     .where(receipts.c.digest == digest)
-                    .values(used=int(time()), member=created_uid)
+                    .values(member=created_uid)
                 )
         r = db.execute(select(users).where(users.c.login == body.login)).first()
         if (
@@ -400,26 +379,27 @@ def profiles():
         )
 
 
-def receipt(db, digest, expiry, issuer=None, suffix=None):
-    if not db.scalar(select(receipts.c.ident).where(receipts.c.digest == digest)):
-        db.execute(
-            insert(receipts).values(
-                ident=secrets.token_hex(10),
-                digest=digest,
-                expires=expiry,
-                created=int(time()) if issuer else None,
-                issuer=issuer,
-                suffix=suffix,
-            )
-        )
+def available():
+    return (
+        receipts.c.used.is_(None)
+        & receipts.c.revoked.is_(None)
+        & (receipts.c.expires > time())
+    )
 
 
 def issue(db, hours, issuer):
     token = secrets.token_urlsafe(24)
-    digest = sha256(token.encode()).hexdigest()
-    expiry = int(time()) + hours * 3600
-    db.execute(insert(invites).values(code=digest, expires=expiry))
-    receipt(db, digest, expiry, issuer, token[-4:])
+    stamp = int(time())
+    db.execute(
+        insert(receipts).values(
+            ident=secrets.token_hex(10),
+            digest=sha256(token.encode()).hexdigest(),
+            expires=stamp + hours * 3600,
+            created=stamp,
+            issuer=issuer,
+            suffix=token[-4:],
+        )
+    )
     return token
 
 
@@ -439,10 +419,6 @@ def issue_invite(body: Invitation, request: Request):
 @router.get("/admin/invites")
 def list_invites():
     with auth_lock, store.engine.begin() as db:
-        for row in db.execute(
-            select(invites).where(invites.c.code.not_in(select(receipts.c.digest)))
-        ).all():
-            receipt(db, row.code, row.expires)
         rows = db.execute(
             select(receipts, users.c.login)
             .outerjoin(users, receipts.c.member == users.c.uid)
@@ -473,18 +449,15 @@ def list_invites():
 @router.post("/admin/invites/{ident}/revoke")
 def revoke(ident: str):
     with auth_lock, store.engine.begin() as db:
-        selected = receipts.c.ident == ident
-        digest = db.scalar(select(receipts.c.digest).where(selected))
         if (
-            not digest
-            or not db.execute(
-                invites.delete().where(
-                    invites.c.code == digest, invites.c.expires > time()
-                )
+            db.execute(
+                update(receipts)
+                .where(receipts.c.ident == ident, available())
+                .values(revoked=int(time()))
             ).rowcount
+            != 1
         ):
             raise HTTPException(409, "该邀请码已失效")
-        db.execute(update(receipts).where(selected).values(revoked=int(time())))
     return {"ok": True}
 
 
@@ -653,7 +626,6 @@ def purge(feed):
                 automation.deployments,
                 automation.events,
                 etf_paper.books,
-                research_api.jobs,
                 research_api.tokens,
                 store.simulations,
                 store.research_log,
@@ -679,14 +651,11 @@ def main():
     parser.add_argument("login", nargs="?")
     parser.add_argument("--role", choices=["admin", "user", "both"], default="user")
     parser.add_argument("--mfa", action="store_true")
-    parser.add_argument(
-        "--claim", help="Explicitly bind one legacy ledger owner, e.g. local"
-    )
     args = parser.parse_args()
     if args.action == "key":
         print(Fernet.generate_key().decode())
         return
-    store.schema.create_all(store.engine)
+    store.initialize()
     if args.action == "invite":
         with store.engine.begin() as db:
             code = issue(db, 24, "CLI")
@@ -694,8 +663,6 @@ def main():
         return
     if not args.login:
         parser.error("需要用户名")
-    if args.claim and (args.role == "admin" or args.claim.startswith("u:")):
-        parser.error("仅可绑定旧个人工作区")
     password = getpass.getpass("新密码（至少 10 个字符） ")
     if (
         password != getpass.getpass("确认密码 ")
@@ -717,10 +684,9 @@ def main():
                     Login(login=args.login, password=password),
                     args.role,
                     otp,
-                    args.claim,
                 )
             except IntegrityError:
-                parser.error("账号或旧账本已绑定")
+                parser.error("账号已被使用")
         else:
             fields = {"password": hasher.hash(password)}
             if otp:

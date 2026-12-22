@@ -1,10 +1,8 @@
 """Administrator-only maintenance. Never accept a client-supplied snapshot or URL."""
 
 import asyncio
-import json
 import math
 import os
-import tempfile
 from datetime import UTC, date, datetime
 from threading import Lock
 from time import time
@@ -234,17 +232,6 @@ async def check_feed(cfg):
         raise oanda.FeedError("未收到流式消息")
 
 
-def save_config(cfg):
-    path = oanda.CONFIG.with_suffix(".enc")
-    payload = json.dumps(
-        {"token": cfg.token, "account": cfg.account, "symbols": cfg.symbols}
-    )
-    encoded = accounts.vault().encrypt(payload.encode())
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-        f.write(encoded)
-    os.replace(f.name, path)
-
-
 @router.post("/oanda")
 async def configure(body: Connection, request: Request):
     if not config_lock.acquire(False):
@@ -286,7 +273,7 @@ async def configure(body: Connection, request: Request):
                     for p in book["positions"]
                 ):
                     raise HTTPException(409, "仍有未平仓头寸依赖原订阅，无法移除")
-                save_config(cfg)
+                oanda.save_config(cfg)
                 feed.disconnect("正在切换行情")
             await feed.stop()
             with feed.lock:

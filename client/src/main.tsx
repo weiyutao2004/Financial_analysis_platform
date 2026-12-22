@@ -40,13 +40,7 @@ import { tr } from "./i18n";
 import { Navigation } from "./Navigation";
 import { navigation, readRoute } from "./routes";
 import { AccountsDesk } from "./AccountsDesk";
-import {
-  Studio,
-  Permissions,
-  costsOf,
-  type PaperEntry,
-  type Project,
-} from "./Studio";
+import { Studio, Permissions, type PaperEntry, type Project } from "./Studio";
 import "./terminal.css";
 const replays = ["历史模拟", "分钟回放", "人机对战", "交易复盘"];
 function initialWatch(watch?: string[] | null) {
@@ -177,7 +171,13 @@ function App({
   const go = (page: string, back = false) => {
     const next = list.find((r) => r.page === page);
     if (!next) return;
-    if (page !== active && (active === "盘中模拟" || active === "个人模拟盘"))
+    if (
+      page !== active &&
+      (active === "盘中模拟" ||
+        active === "个人模拟盘" ||
+        active === "ETF 模拟盘" ||
+        active === "ETF 回放")
+    )
       pickAccount((old) => (old?.page === active ? undefined : old));
 
     if (!back && next.path !== location.hash)
@@ -356,17 +356,6 @@ function App({
                   pickAccount({ id, page: "ETF 模拟盘" });
                   go("ETF 模拟盘");
                 }}
-                legacy={({ id, config }) => {
-                  pickAccount({
-                    page: "ETF 模拟盘",
-                    id: 0,
-                    model: id,
-                    symbols: [config.symbol, config.benchmark],
-                    costs: costsOf(config),
-                  });
-                  go("ETF 模拟盘");
-                }}
-                template={(config) => openProject({ config })}
               />
             </Activity>
           )}
@@ -386,13 +375,7 @@ function App({
               mode={active === "ETF 回放" ? "replay" : "daily"}
               initial={account?.page === active ? account : undefined}
               key={active}
-              remember={(id) =>
-                pickAccount((old) => ({
-                  ...(!old?.id || old?.id === id ? old : {}),
-                  id,
-                  page: active,
-                }))
-              }
+              remember={(id) => pickAccount({ id, page: active })}
               project={(id) => {
                 openProject({ id });
                 go("代码策略");

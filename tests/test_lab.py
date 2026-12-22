@@ -6,6 +6,7 @@ from datetime import date, timedelta
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from session_client import sign_in
 from sqlalchemy import create_engine
 
 from server import advisor, main, paper, store
@@ -33,9 +34,6 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(
         store, "engine", create_engine("sqlite:///" + str(tmp_path / "lab.db"))
     )
-    monkeypatch.setattr(
-        main, "users", {"local": {"password": "fixture", "server_ai": True}}
-    )
     monkeypatch.setattr(advisor, "SESSIONS", {})
     monkeypatch.setenv("HENGCHUAN_AI_BASE_URL", "http://127.0.0.1:11434/v1")
     monkeypatch.setenv("HENGCHUAN_AI_MODEL", "local-test")
@@ -46,7 +44,7 @@ def client(tmp_path, monkeypatch):
 
     monkeypatch.setattr(httpx, "stream", no_requests)
     with TestClient(main.app) as c:
-        c.auth = ("local", "fixture")
+        sign_in(c)
         c.headers["X-Bond-Desk"] = "1"
         yield c
 
@@ -248,31 +246,22 @@ def test_validation_before_charging(client):
     assert len(client.get(ACCOUNTS).json()) == 1
 
 
-def test_model_settings_keys_user_isolation_and_readonly(client, monkeypatch):
-    monkeypatch.setattr(
-        main,
-        "users",
-        {
-            "alice": {"password": "p", "server_ai": True},
-            "bob": {"password": "p"},
-            "viewer": {"password": "p", "readonly": True},
-        },
-    )
+def test_model_settings_keys_user_isolation_and_permissions(client, monkeypatch):
     store.save_market(market([7]))
-    client.auth = ("alice", "p")
+    scope = sign_in(client, "alice")
     assert client.get(ROOT + "/model").json()["serverModel"] == "local-test"
     key = "sk-test-not-real"
     status = client.post(
         ROOT + "/model", json={"provider": "openai", "key": key, "model": "test"}
     )
     assert status.json()["configured"] and key not in status.text
-    assert key not in repr(advisor.connection("alice"))
+    assert key not in repr(advisor.connection(scope))
     monkeypatch.setattr(advisor, "complete", lambda *args: "test answer")
     q = dict(**PAIR, prompt="分析", snapshot=1)
     log = client.post(ROOT + "/question", json=q)
     assert log.status_code == 200 and key not in log.text
     account(client)
-    client.auth = ("bob", "p")
+    sign_in(client, "bob", "user")
     assert client.get(ROOT + "/model").json()["serverModel"] is None
     assert client.post(ROOT + "/model", json={"provider": "server"}).status_code == 403
     assert client.get(ACCOUNTS).json() == client.get(ROOT + "/log").json() == []
@@ -283,9 +272,9 @@ def test_model_settings_keys_user_isolation_and_readonly(client, monkeypatch):
         ).status_code
         == 404
     )
-    client.auth = ("viewer", "p")
+    sign_in(client, "operator", "admin")
     assert client.post(ACCOUNTS, json=INITIAL).status_code == 403
-    client.auth = ("alice", "p")
+    sign_in(client, "alice")
     assert (
         client.post(ROOT + "/model", json={"provider": "off"}).json()["configured"]
         is False
@@ -375,3 +364,30 @@ def test_adapter_rejects_sensitive_or_invalid_response(monkeypatch):
         with pytest.raises(ValueError) as e:
             advisor.complete(conn, [])
         assert conn.key not in str(e.value)
+
+
+def test_personal_daily_partial_sale_and_delete(client):
+    store.save_market(market([7]))
+    a = order(client, account(client, fee=4), "long", terms=TERMS)
+    store.save_market(market([7, 7.7]))
+    path = ACCOUNTS + "/1"
+    a = client.get(path).json()
+    for pct in (0, 101):
+        order(client, a, "close", 422, percent=pct)
+    a = order(client, a, "close", percent=25)
+    assert a["balance"] == 10245
+    assert a["equity"] == 10988
+    assert a["margin"] == 1500 and a["position"]["notional"] == 7500
+    assert a["history"][0]["entryFee"] == 1 and a["position"]["entryFee"] == 3
+    assert a["history"][0]["reason"] == "部分平仓"
+    assert order(client, a, "close")["balance"] == 10988
+    sign_in(client, "other", "user")
+    other = account(client, snapshot=2)
+    assert client.delete(path + "?version=5").status_code == 404
+    sign_in(client)
+    assert client.delete(path + "?version=4").status_code == 409
+    assert client.delete(path + "?version=5").is_success
+    store.save_market(market([7, 7.7, 8]))
+    assert client.get(path).status_code == 404 and client.get(ACCOUNTS).json() == []
+    sign_in(client, "other", "user")
+    assert client.get(ACCOUNTS).json()[0]["id"] == other["id"]

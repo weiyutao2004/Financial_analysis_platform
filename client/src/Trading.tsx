@@ -1,3 +1,4 @@
+import { DeleteSimulation } from "./DeleteSimulation";
 import { tr } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -739,12 +740,21 @@ function Dashboard({
   m: Market;
   a: Account;
   disabled: boolean;
-  execute: (action: string, terms?: Terms, auto?: boolean) => void;
+  execute: (
+    action: string,
+    terms?: Terms,
+    auto?: boolean,
+    percent?: number,
+  ) => void;
   busy: boolean;
   stop: () => void;
   connected: string;
 }) {
   const [terms, size] = useState(initialTerms);
+  const [part, setPart] = useState(100);
+  useEffect(() => {
+    setPart(100);
+  }, [a.position?.day, a.trades]);
   const [chart, display] = useState("行情");
   const c = a.config,
     paper = c.kind === "paper",
@@ -862,13 +872,30 @@ function Dashboard({
                 <p>可新建账户对比其他决策。</p>
               </div>
             ) : paper && pos ? (
-              <button
-                className="primary"
-                disabled={active}
-                onClick={() => execute("close")}
-              >
-                全部平仓 · {fmt(a.exitPrice, qty)}
-              </button>
+              <>
+                <Field
+                  title="平仓比例 (%)"
+                  value={part}
+                  onChange={setPart}
+                  min={0.01}
+                  max={100}
+                />
+                <div className="hc-row">
+                  {[25, 50, 75, 100].map((pct) => (
+                    <button key={pct} onClick={() => setPart(pct)}>
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+                <button
+                  className="primary"
+                  disabled={active || !(part > 0 && part <= 100)}
+                  onClick={() => execute("close", undefined, false, part)}
+                >
+                  {part === 100 ? "全部平仓" : "部分平仓"} ·{" "}
+                  {fmt((pos.units * part) / 100)} {c.target}
+                </button>
+              </>
             ) : paper || manual ? (
               <>
                 <div className="lab-sides">
@@ -1094,7 +1121,10 @@ export function Trading({
       if (row && id !== -1) {
         const fresh = await api<Account>("lab/accounts/" + row.id);
         if (token === epoch.current) show(fresh);
-      } else create(true);
+      } else {
+        if (!row) pick(undefined);
+        create(true);
+      }
     } catch (e) {
       fail((e as Error).message);
     } finally {
@@ -1138,7 +1168,12 @@ export function Trading({
       wait(false);
     }
   }
-  async function execute(action: string, terms?: Terms, auto = false) {
+  async function execute(
+    action: string,
+    terms?: Terms,
+    auto = false,
+    percent?: number,
+  ) {
     if (!a || busy) return;
     let current: Account = a;
     running.current = auto;
@@ -1151,6 +1186,7 @@ export function Trading({
           snapshot: current.snapshot,
           action,
           terms: paper ? terms : undefined,
+          percent,
         });
         show(current);
         if (running.current && !current.done)
@@ -1206,6 +1242,21 @@ export function Trading({
                 </option>
               ))}
             </select>
+          )}
+          {a && !creating && (
+            <DeleteSimulation
+              key={a.id}
+              path="lab/accounts"
+              name={pairName(a.config)}
+              id={a.id}
+              version={a.version}
+              disabled={busy}
+              done={() => {
+                pick(undefined);
+                list((old) => old.filter((row) => row.id !== a.id));
+                void reload();
+              }}
+            />
           )}
           <button
             disabled={busy}

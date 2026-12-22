@@ -1,8 +1,6 @@
 """Versioned research endpoints. Read-only data tokens never grant workspace access."""
 
-import asyncio
 import hashlib
-import logging
 import secrets
 from datetime import date
 from time import time
@@ -11,7 +9,6 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.openapi.utils import get_openapi
 from pydantic import Field
 from sqlalchemy import (
-    JSON,
     Column,
     Integer,
     String,
@@ -19,19 +16,16 @@ from sqlalchemy import (
     func,
     insert,
     select,
-    update,
 )
 
 from . import accounts, etf, store
 from . import etf_features as ft
-from . import etf_models as ml
 from .analytics import Input
-from .etf_features import Dataset, Experiment
+from .etf_features import Dataset
 
 PREFIX = "/api/research/v1"
 router = APIRouter(prefix=PREFIX)
 admin = APIRouter(prefix="/api/admin/etf")
-logger = logging.getLogger(__name__)
 tokens = Table(
     "research_tokens",
     store.schema,
@@ -41,21 +35,7 @@ tokens = Table(
     Column("token_hash", String, unique=True, nullable=False),
     Column("expires", Integer, nullable=False),
 )
-jobs = Table(
-    "etf_experiments",
-    store.schema,
-    Column("id", Integer, primary_key=True),
-    Column("owner", String, index=True, nullable=False),
-    Column("created", String, nullable=False),
-    Column("status", String, nullable=False),
-    Column("config", JSON, nullable=False),
-    Column("calendar", JSON, nullable=False),
-    Column("report", JSON, nullable=False),
-    Column("message", String, nullable=False),
-)
-
 READ = {"datasets", "factors", "bars", "curves", "openapi.json", "archive"}
-ACTIVE = ("queued", "training", "locked", "testing")
 
 
 def read_auth(request):
@@ -284,243 +264,3 @@ def calculate(body: Dataset):
         for d, i in indices.items()
     ]
     return {"fields": [f.name for f in body.factors], "rows": rows}
-
-
-@router.post("/experiments/preview", summary="预览训练、验证和留出区间，不拟合模型")
-def sample_counts(body: Experiment):
-    return ml.preview(body, load_panel(body))
-
-
-def find(db, uid, ident):
-    row = db.execute(
-        select(jobs).where(jobs.c.id == ident, jobs.c.owner == uid)
-    ).first()
-    if not row:
-        raise HTTPException(404, "实验不存在")
-    return row
-
-
-def status(row, full=False):
-    out = {
-        "id": row.id,
-        "created": row.created,
-        "status": row.status,
-        "config": row.config,
-        "message": row.message,
-    }
-    if full:
-        out["report"] = row.report
-    else:
-        for k in ("validation", "test"):
-            if k in row.report:
-                r = row.report[k]
-                out[k] = {
-                    "model": r["spec"]["model"],
-                    "loss": r["score"]["loss"],
-                    "gain": r["gain"],
-                    "dd": r["dd"],
-                }
-    return out
-
-
-@router.get("/experiments")
-def listing(request: Request):
-    with store.engine.connect() as db:
-        return [
-            status(r)
-            for r in db.execute(
-                select(jobs)
-                .where(jobs.c.owner == request.state.user)
-                .order_by(jobs.c.id.desc())
-                .limit(100)
-            )
-        ]
-
-
-@router.post(
-    "/experiments", status_code=202, summary="排队训练，按验证误差选择候选模型"
-)
-def submit(body: Experiment, request: Request):
-    uid = request.state.user
-    p = load_panel(body)
-    if not ml.preview(body, p)["ready"]:
-        raise HTTPException(422, "训练至少 20 条，验证和测试至少各 2 条完整标签")
-    with store.engine.begin() as db:
-        if (
-            db.scalar(
-                select(func.count())
-                .select_from(jobs)
-                .where(jobs.c.owner == uid, jobs.c.status.in_(ACTIVE))
-            )
-            >= 3
-        ):
-            raise HTTPException(429, "已有三项实验在处理")
-        ident = db.execute(
-            insert(jobs).values(
-                owner=uid,
-                config=body.model_dump(mode="json"),
-                created=accounts.now(),
-                calendar=p.days,
-                status="queued",
-                report={},
-                message="",
-            )
-        ).inserted_primary_key[0]
-    return {"id": ident}
-
-
-@router.get("/jobs/{ident}")
-def result(ident: int, request: Request):
-    with store.engine.connect() as db:
-        return status(find(db, request.state.user, ident), True)
-
-
-@router.post("/jobs/{ident}/cancel")
-def cancel(ident: int, request: Request):
-    uid = request.state.user
-    with store.engine.begin() as db:
-        row = find(db, uid, ident)
-        if row.status not in ACTIVE:
-            raise HTTPException(409, "任务已结束")
-        db.execute(
-            update(jobs)
-            .where(jobs.c.id == ident, jobs.c.owner == uid, jobs.c.status.in_(ACTIVE))
-            .values(status="cancelled")
-        )
-    return {"ok": True}
-
-
-@router.post(
-    "/jobs/{ident}/test",
-    status_code=202,
-    summary="锁定验证集优胜参数，评估一次最终测试",
-)
-def unlock(ident: int, request: Request):
-    uid = request.state.user
-    with store.engine.begin() as db:
-        row = find(db, uid, ident)
-        if row.status != "validated":
-            raise HTTPException(409, "尚未验证或已锁定")
-        spec = row.config
-        seen = 0
-        for other in db.scalars(
-            select(jobs.c.config).where(
-                jobs.c.owner == uid,
-                jobs.c.status.in_(("locked", "testing", "complete")),
-            )
-        ):
-            if (
-                spec["symbol"] == other["symbol"]
-                and other["test"]["start"] <= spec["test"]["end"]
-                and spec["test"]["start"] <= other["test"]["end"]
-            ):
-                seen += 1
-        if (
-            db.execute(
-                update(jobs)
-                .where(
-                    jobs.c.id == ident,
-                    jobs.c.owner == uid,
-                    jobs.c.status == "validated",
-                )
-                .values(status="locked", report={**row.report, "overlap": seen})
-            ).rowcount
-            != 1
-        ):
-            raise HTTPException(409, "已锁定")
-    return {"id": ident, "overlap": seen}
-
-
-class Cancelled(Exception):
-    pass
-
-
-def process_next():
-    with store.engine.begin() as db:
-        row = db.execute(
-            select(jobs)
-            .where(
-                jobs.c.status.in_(("queued", "locked")),
-                jobs.c.owner.not_in(select(store.pauses.c.owner)),
-            )
-            .order_by(jobs.c.id)
-            .limit(1)
-        ).first()
-        if not row:
-            return False
-        test = row.status == "locked"
-        running = "testing" if test else "training"
-        cond = (jobs.c.id == row.id) & (jobs.c.owner == row.owner)
-        if (
-            db.execute(
-                update(jobs)
-                .where(cond, jobs.c.status == row.status)
-                .values(status=running)
-            ).rowcount
-            != 1
-        ):
-            return False
-
-    def check():
-        with store.engine.connect() as db:
-            if db.scalar(select(jobs.c.status).where(cond)) != running or db.scalar(
-                select(store.pauses.c.owner).where(store.pauses.c.owner == row.owner)
-            ):
-                raise Cancelled()
-
-    report = row.report
-    message = ""
-    status = "failed"
-    try:
-        cfg = Experiment.model_validate(row.config)
-        output = ml.experiment(
-            cfg,
-            ft.panel(cfg, row.calendar),
-            check,
-            report.get("validation") if test else None,
-        )
-        check()
-        output["publications"] = provenance(cfg.versions)
-        report["test" if test else "validation"] = output
-        status = "complete" if test else "validated"
-    except Cancelled:
-        status = "cancelled"
-    except (ValueError, HTTPException) as exc:
-        message = str(exc)[:120]
-    except Exception:
-        logger.exception("ETF experiment failed")
-        message = "训练失败，请检查依赖和数据"
-    with store.engine.begin() as db:
-        db.execute(
-            update(jobs)
-            .where(cond, jobs.c.status == running)
-            .values(status=status, message=message, report=report)
-        )
-    return True
-
-
-class Worker:
-    def start(self):
-        with store.engine.begin() as db:
-            for current, target in [("training", "queued"), ("testing", "locked")]:
-                db.execute(
-                    update(jobs).where(jobs.c.status == current).values(status=target)
-                )
-        self.done = asyncio.Event()
-        self.task = asyncio.create_task(self.run())
-
-    async def run(self):
-        while not self.done.is_set():
-            try:
-                if await asyncio.to_thread(process_next):
-                    continue
-            except Exception:
-                logger.exception("Experiment queue retry")
-            try:
-                await asyncio.wait_for(self.done.wait(), timeout=1.5)
-            except TimeoutError:
-                pass
-
-    async def stop(self):
-        self.done.set()
-        await self.task

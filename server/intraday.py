@@ -16,7 +16,7 @@ from sqlalchemy import (
     update,
 )
 
-from . import paper, portfolio, store
+from . import portfolio, store
 from .analytics import Input
 from .oanda import MAX_AGE
 from .spot import money
@@ -27,6 +27,7 @@ books = Table(
     Column("id", Integer, primary_key=True),
     Column("owner", String, index=True, nullable=False),
     Column("payload", JSON, nullable=False),
+    sqlite_autoincrement=True,
 )
 deals = Table(
     "intraday_deals",
@@ -83,7 +84,6 @@ class Order(Input):
     take: float = Field(0, ge=0, le=99)
     symbol: str | None = Field(default=None, pattern=SYMBOL)
     ticket: int | None = Field(default=None, gt=0)
-    percent: float = Field(100, gt=0, le=100)
     lots: float | None = Field(default=None, ge=0.01, le=100000, multiple_of=0.01)
     version: int = Field(ge=1, strict=True)
 
@@ -103,28 +103,9 @@ def create(owner, cfg):
     return ident, a
 
 
-def migrate(a):
-    if "positions" in a:
-        return a
-    cfg = a["config"]
-    cfg.update(currency=cfg["symbol"][4:], name="", maxLeverage=100, liquidation=50)
-    state = paper.mark(a)
-    p = a.pop("position")
-    a.update(positions=[], serial=a["trades"])
-    if p:
-        a["serial"] += 1
-        p.update(
-            symbol=cfg["symbol"], ticket=a["serial"], gap=a["gap"], entryFee=cfg["fee"]
-        )
-        portfolio.mark(p, cfg, {p["symbol"]: a}, a["day"])
-        p["floatPnl"] = state["floatPnl"]
-        a["positions"].append(p)
-    return a
-
-
 def load():
     with store.engine.connect() as db:
-        return {r.id: (r.owner, migrate(r.payload)) for r in db.execute(select(books))}
+        return {r.id: (r.owner, r.payload) for r in db.execute(select(books))}
 
 
 def history(ident):
@@ -165,6 +146,24 @@ class Ledger:
             raise LookupError("模拟账户不存在")
         return self.books[ident][1]
 
+    def delete(self, owner, ident, version):
+        a = self.require(owner, ident)
+        if version != a["version"]:
+            raise ValueError("账户已变更，请刷新")
+        with store.engine.begin() as db:
+            if (
+                db.execute(
+                    books.delete().where(books.c.id == ident, books.c.owner == owner)
+                ).rowcount
+                != 1
+            ):
+                raise LookupError("模拟账户不存在")
+            for table in (deals, equity_minutes):
+                db.execute(table.delete().where(table.c.book == ident))
+        del self.books[ident]
+        self.messages.pop(ident, None)
+        self.pending.pop(ident, None)
+
     def accounts(self, owner, quotes):
         out = []
         for ident, (user, a) in self.books.items():
@@ -194,7 +193,6 @@ class Ledger:
                     **portfolio.totals(a),
                     "id": ident,
                     "positions": ps,
-                    "position": ps[0] if ps else None,
                     "stale": any(p["stale"] for p in ps),
                     "order": order,
                     "pending": order["action"] if order else None,
@@ -233,9 +231,9 @@ class Ledger:
             if len(matches) != 1:
                 raise ValueError("请指定要平仓的持仓编号")
             symbol, ticket = matches[0]["symbol"], matches[0]["ticket"]
+            if cmd.lots is None or cmd.lots > matches[0]["lots"]:
+                raise ValueError("平仓手数必须大于零且不超过持仓手数")
         else:
-            if not a["config"].get("lotSize"):
-                raise ValueError("旧版账户仅可平仓，请新建账户")
             if cmd.lots is None:
                 raise ValueError("请选择开仓手数")
             if a["balance"] <= 0 or portfolio.totals(a)["free"] <= 0:
@@ -294,16 +292,26 @@ class Ledger:
                         p = next(
                             p for p in a["positions"] if p["ticket"] == order["ticket"]
                         )
+                        partial = order["lots"] < p["lots"]
                         rows.append(
                             portfolio.leave(
-                                a, p, quotes, day, "手动平仓", order["percent"]
+                                a,
+                                p,
+                                quotes,
+                                day,
+                                "部分平仓" if partial else "手动平仓",
+                                lots=order["lots"],
                             )
                         )
                         # A partial exit pays an additional fee while the
                         # remaining leg still reserves its own closing cost.
-                        if order["percent"] < 100 and "lotSize" in a["config"]:
+                        if partial:
                             rows.extend(portfolio.risk(a, quotes, day, q["symbol"]))
-                        notes[ident] = "强制平仓" if len(rows) > 1 else "平仓已成交"
+                        notes[ident] = (
+                            "强制平仓"
+                            if len(rows) > 1
+                            else ("部分平仓已成交" if partial else "平仓已成交")
+                        )
                     else:
                         if any(p.get("stale") for p in a["positions"]):
                             raise ValueError("部分持仓估值已过期，暂停开仓")

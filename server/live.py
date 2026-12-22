@@ -324,6 +324,19 @@ def create(cfg: intraday.Setup, request: Request):
         return {"id": feed.ledger.add(request.state.user, cfg)}
 
 
+@router.delete("/accounts/{ident}")
+def remove(ident: int, version: int, request: Request):
+    feed = request.app.state.feed
+    with feed.lock:
+        try:
+            feed.ledger.delete(request.state.user, ident, version)
+        except LookupError as e:
+            raise HTTPException(404, "找不到模拟账户") from e
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
+    return {"ok": True}
+
+
 @router.post("/accounts/{ident}")
 def place(ident: int, cmd: intraday.Order, request: Request):
     try:
@@ -337,11 +350,13 @@ def place(ident: int, cmd: intraday.Order, request: Request):
 
 @router.get("/accounts/{ident}/trades")
 def trades(ident: int, request: Request):
-    try:
-        request.app.state.feed.ledger.require(request.state.user, ident)
-    except LookupError as e:
-        raise HTTPException(404, "找不到模拟账户") from e
-    return intraday.history(ident)
+    feed = request.app.state.feed
+    with feed.lock:
+        try:
+            feed.ledger.require(request.state.user, ident)
+        except LookupError as e:
+            raise HTTPException(404, "找不到模拟账户") from e
+        return intraday.history(ident)
 
 
 @router.get("/accounts/{ident}/equity")

@@ -1,9 +1,7 @@
 """Time isolation, ownership, training and independent CNY ledger examples."""
 
-from copy import deepcopy
 from math import sin
-from statistics import mean, stdev
-from time import sleep
+from statistics import stdev
 
 import pytest
 from pydantic import ValidationError
@@ -12,7 +10,6 @@ from test_etf import A, B, D, book, make
 from server import etf
 from server import etf_backtest as bt
 from server import etf_features as ft
-from server import etf_models as ml
 from server import etf_paper as paper
 from server import research_api as research
 
@@ -22,7 +19,7 @@ PAPER = "/api/etf-paper"
 
 
 def config(**updates):
-    return ft.Experiment.model_validate(
+    return ft.SampleSet.model_validate(
         {
             "symbol": A,
             "benchmark": B,
@@ -31,7 +28,6 @@ def config(**updates):
             "train": {"start": D[0], "end": D[74]},
             "validation": {"start": D[75], "end": D[104]},
             "test": {"start": D[105], "end": D[-1]},
-            "models": ["ridge", "elastic"],
             "horizon": 5,
             "embargo": 2,
         }
@@ -133,68 +129,6 @@ def test_open_label_dividend_and_split_and_partitions():
                 assert row["y"] == pytest.approx(r[0] - r[1])
 
 
-@pytest.mark.parametrize("mode", ["fixed", "expanding", "rolling"])
-def test_holdout_cannot_change_selection_or_fit(mode):
-    cfg = config(mode=mode, width=30, grid=True)
-    p = panel()
-    val = ml.experiment(cfg, p)
-    rows = [r for r in ft.samples(p, cfg, "train")[0] if r["y"] is not None]
-    if mode == "rolling":
-        rows = rows[-30:]
-    assert val["fit"]["center"] == pytest.approx(
-        [mean(r["x"][i] for r in rows) for i in range(2)]
-    )
-    if mode != "fixed":
-        assert val["folds"]
-        for f in val["folds"]:
-            assert f["mature"] < f["start"]
-    test = ml.experiment(cfg, p, locked=val)
-    altered = deepcopy(p)
-    for d in D[119:]:
-        altered.raw(A, d).update(o=50, c=60, total=5000, v=0)
-    altered.raw(A, D[120])["flags"] = ["未核"]
-    assert val == ml.experiment(cfg, altered)
-    check = ml.experiment(cfg, altered, locked=val)
-    assert check["fit"] == test["fit"] == val["fit"]
-    assert check["strategy"]["blocked"] == D[120]
-    assert check["strategy"]["equity"][:14] == test["strategy"]["equity"][:14]
-    for a, b in zip(check["predictions"][:14], test["predictions"][:14], strict=True):
-        assert a["prediction"] == b["prediction"]
-    assert check["predictions"][10]["actual"] is None
-    assert check["predictions"][10]["prediction"] is not None
-    altered.raw(A, D[76]).update(total=40)
-    assert (
-        ml.experiment(
-            cfg.model_copy(update={"models": ["ridge"], "grid": False}), altered
-        )["fit"]
-        == ml.experiment(
-            cfg.model_copy(update={"models": ["ridge"], "grid": False}), p
-        )["fit"]
-    )
-    altered.raw(A, D[58]).update(total=200)
-    with pytest.raises(ValueError, match="指纹"):
-        ml.experiment(cfg, altered, locked=val)
-
-
-@pytest.mark.parametrize("target", ["up", "outperform", "drawdown", "return", "excess"])
-def test_reproducible_estimators(target):
-    cls = target in ("up", "outperform")
-    cfg = config(
-        target=target,
-        models=(["logistic"] if cls else ["linear", "ridge", "lasso", "elastic"])
-        + ["forest", "lightgbm"],
-        trees=6,
-    )
-    p = panel()
-    res = ml.experiment(cfg, p)
-    assert len(res["candidates"]) == len(cfg.models)
-    assert res == ml.experiment(cfg, p)
-    assert res["score"]["n"] == 22
-    assert ml.latest(cfg, p, res, 75)["score"] == pytest.approx(
-        res["predictions"][0]["prediction"]
-    )
-
-
 def publish(data):
     obj = etf.read()
     changed = {}
@@ -263,16 +197,7 @@ def test_private_accounts_and_exact_ledger(site):
     assert a.post(path, json={"revision": 5, "op": "advance"}).status_code == 422
 
 
-def wait(client, path):
-    for _ in range(180):
-        r = client.get(path).json()
-        if r["status"] not in research.ACTIVE:
-            return r
-        sleep(0.1)
-    pytest.fail("queue stuck")
-
-
-def test_locked_experiment_model_orders_and_token_scope(site):
+def test_research_token_scope(site):
     host, new = site
     v = publish(raw())
     a, b, admin = new("alice"), new("bob"), new("admin")
@@ -302,45 +227,8 @@ def test_locked_experiment_model_orders_and_token_scope(site):
     )
     assert a.delete(BASE + f"/tokens/{tid}").is_success
     assert host.get(BASE + "/datasets", headers=auth).status_code == 401
-    cfg = config(versions=v).model_dump(mode="json")
-    job = a.post(BASE + "/experiments", json=cfg).json()["id"]
-    path = BASE + f"/jobs/{job}"
-    assert b.get(BASE + "/experiments").json() == []
-    assert b.get(path).status_code == 404
-    for command in ("cancel", "test"):
-        assert b.post(path + "/" + command, json={}).status_code == 404
-    res = wait(a, path)
-    assert res["status"] == "validated", res["message"]
-    assert set(res["report"]) == {"validation"}
-    assert a.post(path + "/test", json={}).json()["overlap"] == 0
-    assert a.post(path + "/test", json={}).status_code == 409
-    res = wait(a, path)
-    assert res["status"] == "complete", res["message"]
-    result = res["report"]["test"]
-    cfg = account(
-        v,
-        capital=100000,
-        commission=1,
-        slippage=2,
-        spreadCost=1,
-        minimum=0,
-        start=D[105],
-    )
-    for client in (a, b):
-        account_id = client.post(PAPER, json=cfg).json()["id"]
-        acct = PAPER + f"/{account_id}"
-        response = client.post(acct, json={"revision": 1, "op": "model", "job": job})
-        if client == b:
-            assert response.status_code == 404
-            continue
-        assert response.json()["signals"][0]["score"] == pytest.approx(
-            result["predictions"][0]["prediction"]
-        )
-        stepped = a.post(acct, json={"op": "advance", "revision": 2, "steps": 5}).json()
-        assert [r["nav"] for r in stepped["series"]] == result["strategy"]["equity"][:6]
-        assert stepped["ledger"]["orders"] == [
-            o for o in result["strategy"]["orders"] if o["d"] <= D[110]
-        ]
+    assert a.post(BASE + "/experiments", json={}).status_code in (404, 405)
+    assert not any("experiments" in p or "jobs" in p for p in spec["paths"])
 
 
 def test_late_order_never_backfills_and_gaps_hold(site, monkeypatch):
@@ -359,32 +247,6 @@ def test_late_order_never_backfills_and_gaps_hold(site, monkeypatch):
     r = a.post(path, json={"op": "advance", "revision": 3}).json()
     assert not r["hold"] and r["day"] == D[7]
     assert r["series"][-1]["nav"] == 11000
-
-
-def test_preview_never_computes_returns_and_frozen_prefix_matches(monkeypatch):
-    cfg = config()
-    p = panel()
-    val = ml.experiment(cfg, p)
-    end = 119
-    truncated = ft.Panel(
-        {
-            c: {d: v for d, v in data.items() if d <= D[end]}
-            for c, data in p.books.items()
-        },
-        D[: end + 1],
-        {},
-    )
-    short = ml.experiment(cfg, truncated, locked=val)
-    full = ml.experiment(cfg, p, locked=val)
-    assert short["fit"] == full["fit"]
-    assert short["strategy"]["equity"] == full["strategy"]["equity"][:15]
-    assert [v["prediction"] for v in short["predictions"]] == pytest.approx(
-        [v["prediction"] for v in full["predictions"][:15]]
-    )
-    monkeypatch.setattr(
-        ft, "outcome", lambda *_: pytest.fail("preview must not compute targets")
-    )
-    assert ml.preview(cfg, p)["ready"]
 
 
 def test_archive_training_only_and_no_cross_source_momentum(site, monkeypatch):

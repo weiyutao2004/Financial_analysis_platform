@@ -347,8 +347,6 @@ def settle(cfg, entry, exit_quote, local_factor, foreign_factor):
         "pct": 100 * delta / cfg.principal,
         "acquired": acquired,
         "matured": matured,
-        # Legacy response names for USD/CNY clients.
-        **({"usd": acquired, "endUsd": matured} if cfg.target == "USD" else {}),
         "fx": money(fx),
         "cost": money(cost),
         "income": money((matured - acquired) * bid),

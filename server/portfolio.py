@@ -103,7 +103,7 @@ def enter(a, cmd, quotes, day):
     side = 1 if cmd["action"] == "long" else -1
     px = q["ask" if side > 0 else "bid"]
     cfg = a["config"]
-    fixed = "lotSize" in cfg
+    fixed = cfg.get("kind") == "intraday"
     if fixed:
         # Only the stored book can supply account terms. Historical exercises
         # have a separate sizing and liquidation contract.
@@ -121,8 +121,8 @@ def enter(a, cmd, quotes, day):
         if symbol[:3] == cfg["currency"]
         else px * rate(quotes, symbol[4:], cfg["currency"], True)
     )
-    if cmd.get("lots"):
-        units = cmd["lots"] * cfg.get("lotSize", 100000)
+    if fixed:
+        units = round(cmd["lots"] * 100) * cfg["lotSize"] / 100
         nominal = money(units * unit)
         margin = money(nominal / lev)
     else:
@@ -150,6 +150,8 @@ def enter(a, cmd, quotes, day):
         "entryFee": cfg["fee"],
         "gap": False,
     }
+    if fixed:
+        p["lots"] = cmd["lots"]
     mark(p, cfg, quotes, day)
     a["positions"].append(p)
     state = totals(a)
@@ -164,19 +166,33 @@ def enter(a, cmd, quotes, day):
     return p
 
 
-def leave(a, p, quotes, day, reason, percent=100):
+def leave(a, p, quotes, day, reason, percent=100, *, lots=None):
     leg = p.copy()
-    if percent == 100:
+    if lots is not None:
+        # Split in integer hundredths so repeated fills cannot leave dust.
+        count = round(lots * 100)
+        total = round(p["lots"] * 100)
+        if not 0 < count <= total:
+            raise ValueError("平仓手数必须大于零且不超过持仓手数")
+        fraction = count / total
+    else:
+        fraction = percent / 100
+    if fraction == 1:
         a["positions"].remove(p)
     else:
-        for field in ("units", "notional", "margin", "entryFee"):
-            part = p[field] * percent / 100
-            leg[field] = part if field == "units" else money(part)
+        for field in ("notional", "margin", "entryFee"):
+            leg[field] = money(p[field] * fraction)
         if not 0 < leg["margin"] < p["margin"]:
             raise ValueError("部分平仓金额过小")
-        for field in ("units", "notional", "margin", "entryFee"):
-            value = p[field] - leg[field]
-            p[field] = value if field == "units" else money(value)
+        for field in ("notional", "margin", "entryFee"):
+            p[field] = money(p[field] - leg[field])
+        if lots is None:
+            leg["units"] = p["units"] * fraction
+            p["units"] -= leg["units"]
+        else:
+            size = a["config"]["lotSize"]
+            leg.update(lots=count / 100, units=count * size / 100)
+            p.update(lots=(total - count) / 100, units=(total - count) * size / 100)
         mark(p, a["config"], quotes, day)
         mark(leg, a["config"], quotes, day)
     a["balance"] = money(a["balance"] + leg["floatPnl"])
@@ -204,7 +220,7 @@ def risk(a, quotes, day, symbol, gap=False):
         if not p["stale"]:
             mark(p, a["config"], quotes, day)
     if not any(p["stale"] for p in a["positions"]):
-        if "lotSize" in a["config"]:
+        if a["config"].get("kind") == "intraday":
             # One complete, fresh valuation. The ledger commits every fill
             # and the closed book together, including any negative balance.
             if totals(a)["equity"] <= 0:

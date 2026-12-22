@@ -52,6 +52,7 @@ class Order(Input):
     action: Literal["long", "short", "flat", "close", "next"]
     snapshot: int = Field(gt=0)
     terms: Terms | None = None
+    percent: float = Field(100, gt=0, le=100)
 
 
 def quotes(m, pair):
@@ -102,8 +103,6 @@ def initialize(cfg, m, model=None):
 
 
 def side_price(account, mid, side):
-    if account["config"]["kind"] == "intraday":
-        return account["ask" if side > 0 else "bid"]
     return mid * (1 + side * account["config"]["spread"] / 10000)
 
 
@@ -124,7 +123,10 @@ def mark(a):
     days = elapsed.total_seconds() / 86400
     financing = money(p["notional"] * cfg["financing"] / 100 * days / 365)
     net = money(
-        p["side"] * p["units"] * (exit_price - p["price"]) - 2 * cfg["fee"] - financing
+        p["side"] * p["units"] * (exit_price - p["price"])
+        - p["entryFee"]
+        - cfg["fee"]
+        - financing
     )
     equity = money(balance + net)
     return {
@@ -140,10 +142,6 @@ def mark(a):
 
 def record(a):
     equity = mark(a)["equity"]
-    if a["config"]["kind"] == "intraday":
-        a["peak"] = max(equity, a["peak"])
-        a["drawdown"] = max(a["drawdown"], 100 * (1 - equity / a["peak"]))
-        return
     a["curve"].append([a["day"], equity])
 
 
@@ -164,6 +162,7 @@ def enter(a, action, terms):
         margin=margin,
         notional=nominal,
         units=nominal / price,
+        entryFee=a["config"]["fee"],
         **terms,
     )
     if mark(a)["ratio"] <= 50:
@@ -172,13 +171,25 @@ def enter(a, action, terms):
     record(a)
 
 
-def leave(a, reason):
+def leave(a, reason, percent=100):
     if not a["position"]:
         raise ValueError("当前没有持仓")
-    state = mark(a)
-    p = a["position"]
+    position = a["position"]
+    p = position.copy()
+    if percent < 100:
+        for k in ("margin", "notional", "entryFee"):
+            p[k] = money(position[k] * percent / 100)
+        if not 0 < p["margin"] < position["margin"]:
+            raise ValueError("部分平仓金额过小")
+        for k in ("margin", "notional", "entryFee"):
+            position[k] = money(position[k] - p[k])
+        for k in ("units", "allocation"):
+            p[k] *= percent / 100
+            position[k] -= p[k]
+    else:
+        a["position"] = None
+    state = mark(dict(a, position=p))
     a["balance"] = state["equity"]
-    a["position"] = None
     row = dict(
         **p,
         end=a["day"],
@@ -235,7 +246,9 @@ def manual_order(a, cmd):
     if a.get("unavailable"):
         raise ValueError("报价缺失、倒退或同日修订，暂停交易，保留上次估值")
     if cmd.action == "close":
-        leave(a, "手动平仓")
+        leave(a, "手动平仓" if cmd.percent == 100 else "部分平仓", cmd.percent)
+        if a["position"]:
+            check_risk(a)
     elif cmd.action in ("long", "short") and cmd.terms:
         enter(a, cmd.action, cmd.terms.model_dump())
     else:

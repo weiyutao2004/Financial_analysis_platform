@@ -10,7 +10,7 @@ type Profile = {
 };
 type Invite = {
   id: string;
-  suffix?: string;
+  suffix: string;
   issuer?: string;
   used?: number;
   login?: string;
@@ -166,9 +166,7 @@ export function Invitations() {
                 .filter((r) => !view || r.status === view)
                 .map((r) => (
                   <tr key={r.id}>
-                    <td title={r.id}>
-                      {r.suffix ? "…" + r.suffix : "旧版 #" + r.id.slice(-6)}
-                    </td>
+                    <td title={r.id}>{"…" + r.suffix}</td>
                     <td translate="no">{r.issuer || "—"}</td>
                     <td>{stamp(r.created)}</td>
                     <td>{stamp(r.expires)}</td>
@@ -201,7 +199,7 @@ export function Invitations() {
             </tbody>
           </table>
         </div>
-        <small>全部时间为北京时间。旧版已用邀请码没有留存记录。</small>
+        <small>全部时间为北京时间。</small>
       </Panel>
     </div>
   );

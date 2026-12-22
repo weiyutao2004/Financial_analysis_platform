@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from session_client import sign_in
 from sqlalchemy import create_engine
 
 from server import main, onshore, spot, spot_audit, store
@@ -52,7 +53,7 @@ def test_bank_direction_fees_and_relative_loss():
     q["2024-01-15"] = [6.99, 7]
     q["2024-01-16"] = [7.002, 7.02]
     r = run(snap, fee=2, principal=70002, spread=400)["rows"][0]
-    assert r["usd"] == 10000 and r["final"] == 70018
+    assert r["acquired"] == 10000 and r["final"] == 70018
     assert r["local"] == 70037 and r["profit"] == 16 and r["delta"] == -19
     assert r["breakeven"] == pytest.approx(7.0039)
     assert r["profit"] == pytest.approx(r["fx"] + r["income"] - r["cost"], abs=0.01)
@@ -286,11 +287,8 @@ def test_api_is_snapshot_scoped_and_read_only(tmp_path, monkeypatch):
     monkeypatch.setattr(
         store, "engine", create_engine("sqlite:///" + str(tmp_path / "spot.db"))
     )
-    monkeypatch.setattr(
-        main, "users", {"local": {"password": "fixture", "server_ai": True}}
-    )
     with TestClient(main.app) as client:
-        client.auth = ("local", "fixture")
+        sign_in(client)
         store.save_market({"asof": "2024-01-17"})
         store.save_market({"asof": "2024-01-22"})
         path = "/api/spot?snapshot="

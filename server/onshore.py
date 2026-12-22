@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 
 from .research import MIRROR, day, fetch_source, number
 
-# Each series is foreign currency units per USD. Retain the legacy CNY key.
+# Each series is foreign currency units per USD. The CNY series is published under the H.10 source ID.
 COUNTRIES = {
     "CNY": ("China", 4, 12),
     "EUR": ("Euro", 0.4, 2),

@@ -41,7 +41,7 @@ def sync():
 
 
 if __name__ == "__main__":
-    store.schema.create_all(store.engine)
+    store.initialize()
     market = sync()
     for k, r in market["reports"].items():
         print(k, r["name"], r["state"], r["last"], r["count"], r.get("error", ""))

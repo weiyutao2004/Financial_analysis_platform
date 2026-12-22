@@ -94,7 +94,7 @@
 .et .et-scroll tr:hover {
   background: #eef9f6;
 }
-.et-scroll button {
+.et-scroll button:not(.hc-dialog button, .danger) {
   border: 0;
   color: #176b80;
   padding: 0 3px;
@@ -182,5 +182,43 @@
   }
   .et .toolbar {
     gap: 10px;
+  }
+}
+
+@media (max-width: 760px) {
+  .et .sim-accounts {
+    max-height: none;
+  }
+  .et .sim-accounts thead {
+    display: none;
+  }
+  .et .sim-accounts :is(table, tbody) {
+    display: block;
+    min-width: 0;
+  }
+  .et .sim-accounts tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    border-top: 1px solid var(--edge);
+    padding: 10px 0;
+  }
+  .et .sim-accounts td {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding: 4px 0;
+    border: 0;
+    text-align: left;
+  }
+  .et .sim-accounts td:first-child {
+    font-weight: 600;
+  }
+  .et .sim-accounts td:nth-child(2n) {
+    text-align: right;
+  }
+  .et .sim-accounts td:last-child {
+    grid-column: 1 / -1;
+  }
+  .et .sim-accounts .tools {
+    justify-content: space-between;
   }
 }

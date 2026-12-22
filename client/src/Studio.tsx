@@ -3,7 +3,6 @@ import { eventLabels } from "./EtfPaper";
 import manual from "./PythonAPI.md?raw";
 import { Tabs } from "./common";
 import { Dialog } from "./Dialog";
-import { Archive, ResearchDocs } from "./ResearchLab";
 import "./studio.css";
 import { lazy, Suspense, useState, useEffect, useRef } from "react";
 import { Play, Save, FileCode2, Trash2, ChevronLeft } from "lucide-react";
@@ -17,7 +16,7 @@ import {
   Numbers,
   Trades,
   type Data,
-  type Job,
+  ResearchDocs,
   type Order,
   saveJson,
 } from "./ResearchLab";
@@ -48,7 +47,6 @@ type Member = {
 };
 export type Access = Rights & { runtime: boolean };
 export type Project = {
-  config?: Job["config"];
   symbol?: string;
   benchmark?: string;
   id?: number;
@@ -65,10 +63,6 @@ export type Revision = {
 export type PaperEntry = {
   page: string;
   id: number;
-  version?: number;
-  model?: number;
-  symbols?: string[];
-  costs?: Record<string, number>;
 };
 type Props = {
   project?: Project;
@@ -76,8 +70,6 @@ type Props = {
   explain: (s: string) => void;
   admin: boolean;
   account: (id: number) => void;
-  template: (config: Job["config"]) => void;
-  legacy: (job: Job) => void;
 };
 type Plan = typeof costs & {
   project?: string;
@@ -327,8 +319,6 @@ function Editor({
   admin,
   account,
   explain,
-  template,
-  legacy,
 }: Props & {
   obj: Data;
   access?: Access;
@@ -453,41 +443,7 @@ function Editor({
       void open(project.id);
       return;
     }
-    if (project.config) {
-      const c = project.config;
-      const source =
-        "FEATURES = " +
-        JSON.stringify(c.factors.map((f) => [f.key, f.window, f.lag])) +
-        "\nEVERY = " +
-        c.frequency +
-        "\nHORIZON = " +
-        c.horizon +
-        "\nTARGET = " +
-        JSON.stringify(c.target) +
-        "\n\n" +
-        templates[0]
-          .slice(templates[0].indexOf("def train"))
-          .replace("alpha=1", "alpha=" + c.alpha)
-          .replace("score > 0", "score > " + c.threshold)
-          .replace(": 0.8}", ": " + c.allocation / 100 + "}");
-      start(
-        {
-          ...fresh(obj, c.symbol, c.benchmark),
-          ...costsOf(c),
-          name: c.name.slice(0, 48) + " · Ridge",
-          source,
-          snapshot: c.snapshot,
-          versions: c.versions,
-          trainFrom: c.train.start,
-          start: c.validation.start,
-          testFrom: c.test.start,
-          end: c.test.end,
-        },
-        0,
-        0,
-        true,
-      );
-    } else if (project.symbol && obj.quotes[project.symbol])
+    if (project.symbol && obj.quotes[project.symbol])
       start(
         fresh(
           obj,
@@ -675,7 +631,6 @@ function Editor({
           >
             刷新数据
           </button>
-          {!admin && <button onClick={() => show("old")}>旧版实验</button>}
         </div>
         {revisions.length > 0 && (
           <>
@@ -722,11 +677,6 @@ function Editor({
                 </button>
               ))}
             </div>
-          </Dialog>
-        )}
-        {panel === "old" && (
-          <Dialog title="旧版实验" wide close={() => show("")}>
-            <Archive deploy={legacy} template={template} />
           </Dialog>
         )}
       </div>
@@ -1055,7 +1005,7 @@ function Editor({
     </>
   );
 }
-export function costsOf(plan: typeof costs) {
+function costsOf(plan: typeof costs) {
   return Object.fromEntries(
     Object.keys(costs).map((k) => [k, plan[k as keyof typeof costs]]),
   );

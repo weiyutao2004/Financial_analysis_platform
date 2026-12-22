@@ -199,6 +199,21 @@ def read_account(ident: int, request: Request):
     return paper.view(row.payload, row.id, row.version)
 
 
+@router.delete("/accounts/{ident}")
+def remove(ident: int, version: int, request: Request):
+    owner = user(request)
+    with locks[ident % len(locks)], store.engine.begin() as db:
+        owned = (sims.c.owner == owner) & (sims.c.id == ident)
+        if (
+            db.execute(sims.delete().where(owned, sims.c.version == version)).rowcount
+            != 1
+        ):
+            if db.scalar(select(sims.c.id).where(owned)):
+                raise HTTPException(409, "账户已变更，请刷新")
+            raise HTTPException(404, "模拟账户不存在")
+    return {"ok": True}
+
+
 @router.post("/accounts/{ident}")
 def trade(ident: int, cmd: paper.Order, request: Request):
     owner = user(request)

@@ -122,34 +122,11 @@ export function Gate({
           password: f.get("password"),
           otp: f.get("otp") || "",
           code: f.get("code") || undefined,
-          claim_local: f.has("claim"),
         });
         const prefs = { ...s.prefs };
         if (language !== "system" && !s.prefs.language)
           prefs.language = language;
-        if (setup && f.has("claim") && s.role === "both" && !prefs.watch) {
-          try {
-            const old: unknown = JSON.parse(
-              localStorage.getItem("hengchuan.watch") || "null",
-            );
-            if (Array.isArray(old))
-              prefs.watch = old
-                .filter(
-                  (p) =>
-                    typeof p?.target === "string" &&
-                    typeof p?.origin === "string" &&
-                    /^[A-Z]{6}$/.test(p.target + p.origin),
-                )
-                .slice(0, 160)
-                .map((p) => p.target + "/" + p.origin);
-          } catch {
-            /* Private browsing can disable local storage. */
-          }
-        }
-        if (
-          prefs.watch !== s.prefs.watch ||
-          prefs.language !== s.prefs.language
-        ) {
+        if (prefs.language !== s.prefs.language) {
           setWorkspace(s.session);
           try {
             await api("preferences", prefs, "PUT");
@@ -209,23 +186,16 @@ export function Gate({
               placeholder={tr("至少 10 个字符")}
             />
           </label>
-          {setup ? (
-            <label className="inline">
-              <input type="checkbox" name="claim" />
-              {tr("接管本机旧版 local 账本（限原使用者）")}
+          {!setup && !invite && (
+            <label>
+              {tr("动态验证码（已启用时填写）")}
+              <input
+                name="otp"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+              />
             </label>
-          ) : (
-            !invite && (
-              <label>
-                {tr("动态验证码（已启用时填写）")}
-                <input
-                  name="otp"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                />
-              </label>
-            )
           )}
           {error && (
             <div role="alert" className="warning">
@@ -253,7 +223,7 @@ export function Gate({
               {tr(invite ? "返回登录" : "使用邀请码激活")}
             </button>
           )}
-          <small>HENGCHUAN RESEARCH　·　v0.16.0</small>
+          <small>HENGCHUAN RESEARCH　·　v0.17.0</small>
         </form>
       </div>
     );
