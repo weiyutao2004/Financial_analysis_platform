@@ -1,3 +1,5 @@
+import { groupPositions } from "./positions";
+import { PositionGroup } from "./PositionGroup";
 import { useEffect, useState } from "react";
 import {
   api,
@@ -352,6 +354,7 @@ export function Training({ snapshot }: { snapshot?: number }) {
     return () => clearTimeout(t);
   }, [auto, busy, speed, game]);
   const g = game;
+  const groups = groupPositions(g?.positions ?? []);
   return (
     <div className="stack">
       <div className="toolbar">
@@ -622,7 +625,7 @@ export function Training({ snapshot }: { snapshot?: number }) {
                     <small>下单将推进一期。观望请点击下一期。</small>
                   </div>
                 </Panel>
-                <Panel title={"当前持仓 · " + g.positions.length}>
+                <Panel title={"当前持仓 · " + groups.length}>
                   <div className="lab-form">
                     {g.positions.length > 0 && (
                       <Field
@@ -633,26 +636,30 @@ export function Training({ snapshot }: { snapshot?: number }) {
                         onChange={adjust}
                       />
                     )}
-                    {g.positions.map((p) => (
-                      <div key={p.ticket} className="lab-box">
-                        <div className="lab-row">
-                          <b>
-                            #{p.ticket} {p.side > 0 ? "做多" : "做空"} ·{" "}
-                            {p.leverage}×
-                          </b>
-                          {pnl(p.floatPnl)}
-                        </div>
-                        <small>
-                          {fmt(p.price, 5)} · {tr("止损")} {p.stop}% ·{" "}
-                          {tr("止盈")} {p.take}%
-                        </small>
-                        <button
-                          disabled={busy}
-                          onClick={() => order("close", p.ticket)}
-                        >
-                          平仓
-                        </button>
-                      </div>
+                    {groups.map((group) => (
+                      <PositionGroup key={group.key} group={group}>
+                        {group.tickets.map((p) => (
+                          <div key={p.ticket} className="lab-box">
+                            <div className="lab-row">
+                              <b>
+                                #{p.ticket} {p.side > 0 ? "做多" : "做空"} ·{" "}
+                                {p.leverage}×
+                              </b>
+                              {pnl(p.floatPnl)}
+                            </div>
+                            <small>
+                              {fmt(p.price, 5)} · {tr("止损")} {p.stop}% ·{" "}
+                              {tr("止盈")} {p.take}%
+                            </small>
+                            <button
+                              disabled={busy}
+                              onClick={() => order("close", p.ticket)}
+                            >
+                              平仓
+                            </button>
+                          </div>
+                        ))}
+                      </PositionGroup>
                     ))}
                   </div>
                 </Panel>

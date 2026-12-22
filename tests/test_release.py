@@ -598,3 +598,100 @@ def test_fresh_install_refuses_to_modify_incompatible_database(tmp_path, monkeyp
             conn.exec_driver_sql("SELECT code FROM user_invites").scalar()
             == "untouched"
         )
+
+
+def test_close_by_direction_fifo_with_hedge_and_restart(site, monkeypatch):
+    host, new = site
+    alice, bob = new("alice"), new("bob")
+    feed = host.app.state.feed
+    tick = prices(feed, monkeypatch)
+    book(alice, lotSize=10000, fee=1)
+    for version, (action, pair, lots, bid) in enumerate(
+        [
+            ("long", "EUR_USD", 0.1, 1.0998),
+            ("short", "EUR_USD", 0.3, 1.12),
+            ("long", "GBP_USD", 0.4, 1.25),
+            ("long", "EUR_USD", 0.2, 1.1998),
+        ],
+        1,
+    ):
+        order(alice, action, pair, version, lots=lots)
+        tick(pair, bid, bid + 0.0002)
+
+    def close(side=1, amount=0.2, **extra):
+        order(alice, "close", "EUR_USD", 5, 409, side=side, lots=amount, **extra)
+
+    close(side=None)
+    close(side=0)
+    close(ticket=1)
+    close(amount=0.31)
+    order(bob, "close", "EUR_USD", 5, 404, side=1)
+    order(alice, "close", "EUR_USD", 4, 409, side=1)
+    order(alice, "close", "EUR_USD", 5, side=1, lots=0.2)
+    tick("GBP_USD", 1.25, 1.2502)
+    assert len(state(alice)["positions"]) == 4
+    tick("EUR_USD", 1.15, 1.1502)
+    after = state(alice)
+    assert after["message"] == "部分平仓已成交"
+    # 1000 units at +0.05 and 1000 at -0.05. Entry fees 1 + .50, two exits.
+    assert after["balance"] == 99996.5
+    assert after["margin"] == 956.08
+    assert [(p["ticket"], p["lots"]) for p in after["positions"]] == [
+        (2, 0.3),
+        (3, 0.4),
+        (4, 0.1),
+    ]
+    rows = alice.get("/api/live/accounts/1/trades").json()
+    assert [(p["ticket"], p["lots"], p["exit"]) for p in rows] == [
+        (4, 0.1, 1.15),
+        (1, 0.1, 1.15),
+    ]
+    feed.ledger = intraday.Ledger()
+    order(alice, "close", "EUR_USD", 7, side=-1, lots=0.3)
+    tick("EUR_USD", 1.15, 1.1502)
+    assert [p["ticket"] for p in state(alice)["positions"]] == [3, 4]
+    order(alice, "long", "EUR_USD", 8, lots=0.05)
+    tick("EUR_USD", 1.15, 1.1502)
+    order(alice, "close", "EUR_USD", 9, side=1, lots=0.15)
+    tick("EUR_USD", 1.15, 1.1502)
+    assert state(alice)["message"] == "平仓已成交"
+    assert [p["ticket"] for p in state(alice)["positions"]] == [3]
+
+
+def test_direction_close_is_atomic_on_failed_split(site, monkeypatch):
+    host, new = site
+    alice = new("alice")
+    feed = host.app.state.feed
+    tick = prices(feed, monkeypatch)
+    book(alice, lotSize=1000, leverage=500)
+    for version in (1, 2):
+        order(alice, "long", "EUR_USD", version, lots=0.02)
+        tick("EUR_USD", 0.2498, 0.25)
+    # Each .02 ticket holds one cent of margin, too small to split.
+    order(alice, "close", "EUR_USD", 3, side=1, lots=0.03)
+    tick("EUR_USD", 0.2498, 0.25)
+    after = state(alice)
+    assert after["message"] == "部分平仓金额过小"
+    assert after["version"] == 3 and after["balance"] == 100000
+    assert [p["lots"] for p in after["positions"]] == [0.02, 0.02]
+    assert not alice.get("/api/live/accounts/1/trades").json()
+
+
+def test_ticket_stop_preempts_pending_direction_close(site, monkeypatch):
+    host, new = site
+    alice = new("alice")
+    tick = prices(host.app.state.feed, monkeypatch)
+    book(alice)
+    order(alice, "long", "EUR_USD", stop=1)
+    tick("EUR_USD", 1.0998, 1.1)
+    order(alice, "long", "EUR_USD", 2, stop=5)
+    tick("EUR_USD", 1.0998, 1.1)
+    order(alice, "close", "EUR_USD", 3, side=1, lots=0.2)
+    tick("EUR_USD", 1.08, 1.0802)
+    after = state(alice)
+    assert after["message"] == "止损" and after["pending"] is None
+    assert [(p["ticket"], p["stop"], p["lots"]) for p in after["positions"]] == [
+        (2, 5, 0.1)
+    ]
+    tick("EUR_USD", 1.08, 1.0802)
+    assert state(alice)["trades"] == 1

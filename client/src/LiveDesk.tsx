@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { candleInside, followLatest, latestRange } from "./candleZoom";
 import * as charts from "echarts/core";
 import { CandlestickChart } from "echarts/charts";
 import { DataZoomComponent, MarkLineComponent } from "echarts/components";
@@ -18,6 +19,8 @@ import {
 } from "./common";
 import { DeleteSimulation } from "./DeleteSimulation";
 import { Dialog } from "./Dialog";
+import { groupPositions, liveGroups, positionCount } from "./positions";
+import { tr } from "./i18n";
 import { type Terms } from "./Trading";
 import {
   candles,
@@ -225,6 +228,7 @@ function PricePlot({
     chart.current = instance;
     const resize = new ResizeObserver(() => instance.resize());
     resize.observe(node);
+    const initial = latestRange(bars.length, 90);
     instance.setOption({
       animation: false,
       grid: { left: 8, right: 85, top: 20, bottom: 68, containLabel: false },
@@ -248,8 +252,8 @@ function PricePlot({
       dataZoom: [
         {
           type: "inside",
-          start: Math.max(0, 100 - 9000 / bars.length),
-          end: 100,
+          id: candleInside,
+          ...initial,
           minValueSpan: 3,
         },
         {
@@ -280,6 +284,7 @@ function PricePlot({
         },
       ],
     });
+    followLatest(instance, initial);
     instance.getZr().on("mousemove", (e) => {
       const point = [e.offsetX, e.offsetY];
       if (instance.containPixel({ gridIndex: 0 }, point)) {
@@ -297,21 +302,28 @@ function PricePlot({
     };
   }, []);
   useEffect(() => {
-    const levels: [string, number | undefined, string][] = [
+    const levels: [string, number | undefined, string, string?][] = [
       ["Ask", p.quote?.ask, "#dc4946"],
       ["Bid", p.quote?.bid, "#008976"],
     ];
+    for (const group of groupPositions(positions)) {
+      levels.push([
+        tr(group.side > 0 ? "多头均价" : "空头均价"),
+        group.price,
+        group.side > 0 ? "#456aba" : "#af527e",
+        group.side > 0 ? "insideStartTop" : "insideEndTop",
+      ]);
+    }
     for (const pos of positions) {
-      levels.push(["#" + pos.ticket + " 入场", pos.price, "#456aba"]);
       if (pos.stop)
         levels.push([
-          "止损",
+          "#" + pos.ticket + " " + tr("止损"),
           pos.price * (1 - (pos.side * pos.stop) / 100),
           "#d68a23",
         ]);
       if (pos.take)
         levels.push([
-          "止盈",
+          "#" + pos.ticket + " " + tr("止盈"),
           pos.price * (1 + (pos.side * pos.take) / 100),
           "#7957c7",
         ]);
@@ -327,7 +339,7 @@ function PricePlot({
             symbol: ["none", "none"],
             lineStyle: { type: "dashed" },
             label: { show: false },
-            data: levels.flatMap(([name, value, color]) =>
+            data: levels.flatMap(([name, value, color, position]) =>
               value
                 ? [
                     {
@@ -337,7 +349,9 @@ function PricePlot({
                       label: {
                         show: name !== "Bid" && name !== "Ask",
                         formatter: name,
-                        position: "insideStartTop",
+                        position: position ?? "insideStartTop",
+                        backgroundColor: "rgba(255,255,255,.85)",
+                        padding: [1, 3],
                         color,
                       },
                     },
@@ -771,36 +785,46 @@ function Holdings({
   pick: (s: string) => void;
   connected: boolean;
 }) {
-  const [ticket, select] = useState(0),
+  const [target, select] = useState<{
+      key: string;
+      version: number;
+      ticket?: number;
+    }>(),
     [part, set] = useState(0),
     [busy, wait] = useState(false),
     [error, fail] = useState("");
-  const cur = a.positions.find((p) => p.ticket === ticket);
+  const groups = liveGroups(a.positions);
+  const group =
+    target?.version === a.version
+      ? groups.find((p) => p.key === target.key)
+      : undefined;
+  const leg = group?.tickets.find((p) => p.ticket === target?.ticket);
+  const cur = target?.ticket ? leg : group;
   const available = Math.round((cur?.lots ?? 0) * 100);
   const count = Math.round(part * 100);
   const valid =
     count > 0 && count <= available && Math.abs(count - part * 100) < 1e-6;
   const partial = valid && count < available;
-  const close = async (p: Position) => {
-    if (!valid) return;
+  const close = async () => {
+    if (!cur || !valid) return;
     wait(true);
     fail("");
     try {
       await api("live/accounts/" + a.id, {
         version: a.version,
         action: "close",
-        symbol: p.symbol,
-        ticket: p.ticket,
+        symbol: cur.symbol,
+        ...(leg ? { ticket: leg.ticket } : { side: cur.side }),
         lots: count / 100,
       });
-      select(0);
+      select(undefined);
     } catch (e) {
       fail((e as Error).message);
     } finally {
       wait(false);
     }
   };
-  const disabled = (p: Position) =>
+  const disabled = (p: { stale?: boolean }) =>
     busy || !connected || p.stale || !!a.pending;
   if (!a.positions.length) return <div className="fx-empty">暂无持仓</div>;
   return (
@@ -812,7 +836,7 @@ function Holdings({
             <th>品种</th>
             <th>方向</th>
             <th>手数</th>
-            <th className="fx-extra">开仓价</th>
+            <th className="fx-extra">开仓均价</th>
             <th className="fx-extra">平仓报价</th>
             <th className="fx-extra">占用保证金</th>
             <th>浮动盈亏</th>
@@ -820,14 +844,19 @@ function Holdings({
           </tr>
         </thead>
         <tbody>
-          {a.positions.map((p) => (
-            <tr key={p.ticket}>
+          {groups.map((p) => (
+            <tr key={p.key}>
               <td>
                 <button className="fx-link" onClick={() => pick(p.symbol)}>
                   {pairName(p.symbol)}
                 </button>
               </td>
-              <td>{p.side > 0 ? "买入" : "卖出"}</td>
+              <td>
+                {p.side > 0 ? "买入" : "卖出"}
+                {p.tickets.length > 1 && (
+                  <small> · {p.tickets.length} 笔</small>
+                )}
+              </td>
               <td>{fmt(p.lots, 2)}</td>
               <td className="fx-extra">{fmt(p.price, 5)}</td>
               <td className="fx-extra">
@@ -838,7 +867,14 @@ function Holdings({
               <td>
                 <button
                   onClick={() => {
-                    select(p.ticket);
+                    select({
+                      key: p.key,
+                      version: a.version,
+                      ticket:
+                        p.tickets.length === 1
+                          ? p.tickets[0].ticket
+                          : undefined,
+                    });
                     set(p.lots);
                     fail("");
                   }}
@@ -850,45 +886,92 @@ function Holdings({
           ))}
         </tbody>
       </table>
-      {cur && (
+      {cur && group && (
         <Dialog
-          title={"平仓 · " + pairName(cur.symbol) + "　#" + cur.ticket}
-          close={() => select(0)}
+          title={
+            tr("平仓") +
+            " · " +
+            pairName(cur.symbol) +
+            " · " +
+            tr(cur.side > 0 ? "做多" : "做空") +
+            (leg ? "　#" + leg.ticket : "")
+          }
+          close={() => select(undefined)}
         >
           <div className="hc-form">
-            <small>
-              {clock(cur.day)} UTC · {cur.gap ? "有间断" : "开仓"}
-            </small>
+            {group.tickets.length > 1 && (
+              <>
+                <label className="fx-target">
+                  平仓范围
+                  <select
+                    value={leg?.ticket ?? 0}
+                    onChange={(e) => {
+                      const ticket = Number(e.target.value) || undefined;
+                      select({ key: group.key, version: a.version, ticket });
+                      set(
+                        group.tickets.find((p) => p.ticket === ticket)?.lots ??
+                          group.lots,
+                      );
+                      fail("");
+                    }}
+                  >
+                    <option value={0}>
+                      同向全部 · {group.tickets.length} 笔 ·{" "}
+                      {fmt(group.lots, 2)} 手
+                    </option>
+                    {group.tickets.map((p) => (
+                      <option key={p.ticket} value={p.ticket}>
+                        #{p.ticket} · {fmt(p.lots, 2)} 手 @ {fmt(p.price, 5)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {!leg && (
+                  <small>
+                    先平最早开仓的持仓，逐笔计费。选择单笔可查看止损和止盈。
+                  </small>
+                )}
+              </>
+            )}
+            {leg && (
+              <small>
+                {clock(leg.day)} UTC · {leg.gap ? "有间断" : "开仓"}
+              </small>
+            )}
             <div className="hc-row">
-              开仓价 / 平仓报价{" "}
+              {leg ? "开仓价 / 平仓报价" : "开仓均价 / 平仓报价"}
               <b className="hc-end">
                 {fmt(cur.price, 5)} / {cur.stale ? "—" : fmt(cur.exitPrice, 5)}
               </b>
             </div>
-            <div className="hc-row">
-              止损 / 止盈{" "}
-              <b className="hc-end">
-                {cur.stop
-                  ? fmt(cur.price * (1 - (cur.side * cur.stop) / 100), 5)
-                  : "—"}{" "}
-                /{" "}
-                {cur.take
-                  ? fmt(cur.price * (1 + (cur.side * cur.take) / 100), 5)
-                  : "—"}
-              </b>
-            </div>
+            {leg && (
+              <div className="hc-row">
+                止损 / 止盈{" "}
+                <b className="hc-end">
+                  {leg.stop
+                    ? fmt(cur.price * (1 - (cur.side * leg.stop) / 100), 5)
+                    : "—"}{" "}
+                  /{" "}
+                  {leg.take
+                    ? fmt(cur.price * (1 + (cur.side * leg.take) / 100), 5)
+                    : "—"}
+                </b>
+              </div>
+            )}
             <div className="hc-row">
               名义本金 / 保证金{" "}
               <b className="hc-end">
                 {fmt(cur.notional)} / {fmt(cur.margin)}
               </b>
             </div>
-            <div className="hc-row">
-              原币盈亏 / 结算汇率{" "}
-              <b className="hc-end">
-                {fmt(cur.native)} / {fmt(cur.conversion, 8)}
-              </b>
-            </div>
+            {leg && (
+              <div className="hc-row">
+                原币盈亏 / 结算汇率{" "}
+                <b className="hc-end">
+                  {fmt(leg.native)} / {fmt(leg.conversion, 8)}
+                </b>
+              </div>
+            )}
             <div className="hc-row">
               持仓费 / 双边费用{" "}
               <b className="hc-end">
@@ -931,7 +1014,7 @@ function Holdings({
             {error && <p className="warning">{error}</p>}
             <button
               className="primary"
-              onClick={() => close(cur)}
+              onClick={close}
               disabled={disabled(cur) || !valid}
             >
               {partial ? "确认部分平仓" : "确认全部平仓"}
@@ -1394,7 +1477,9 @@ export function LiveDesk({ initial }: { initial?: number }) {
                 <small className="hc-end" role="status">
                   {a.stale
                     ? "持仓估值已过期"
-                    : a.message || issue || a.positions.length + " 个持仓"}
+                    : a.message ||
+                      issue ||
+                      positionCount(a.positions) + " 个持仓"}
                 </small>
               </div>
               <div className="fx-bottom" key={a.id}>

@@ -3,7 +3,7 @@
 from copy import deepcopy
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from sqlalchemy import (
     JSON,
     Column,
@@ -84,8 +84,66 @@ class Order(Input):
     take: float = Field(0, ge=0, le=99)
     symbol: str | None = Field(default=None, pattern=SYMBOL)
     ticket: int | None = Field(default=None, gt=0)
-    lots: float | None = Field(default=None, ge=0.01, le=100000, multiple_of=0.01)
+    side: int | None = Field(default=None, strict=True, ge=-1, le=1)
+    lots: float | None = Field(default=None, ge=0.01, multiple_of=0.01)
     version: int = Field(ge=1, strict=True)
+
+    @field_validator("lots")
+    @classmethod
+    def limit_open(cls, value, info):
+        if value is not None and value > 100000 and info.data.get("action") != "close":
+            raise ValueError("单笔开仓最多 100000 手")
+        return value
+
+
+def close_targets(a, symbol, ticket, side, lots):
+    if side is not None and (side not in (-1, 1) or not symbol or ticket is not None):
+        raise ValueError("按方向平仓须指定品种和方向，不能同时指定编号")
+    matches = [
+        p
+        for p in a["positions"]
+        if (ticket is None or p["ticket"] == ticket)
+        and (not symbol or symbol == p["symbol"])
+        and (side is None or side == p["side"])
+    ]
+    if not matches or (side is None and len(matches) != 1):
+        raise ValueError("请指定要平仓的持仓编号或方向")
+    total = sum(round(p["lots"] * 100) for p in matches)
+    if lots is None or not 0 < lots <= total / 100:
+        raise ValueError("平仓手数必须大于零且不超过持仓手数")
+    return matches, total
+
+
+def fill_close(a, order, quotes, day):
+    # Stage the whole FIFO fill. A rejected split on a later ticket must
+    # leave the freshly marked book and all earlier tickets untouched.
+    book = deepcopy(a)
+    targets, total = close_targets(
+        book, order["symbol"], order["ticket"], order["side"], order["lots"]
+    )
+    remaining = round(order["lots"] * 100)
+    partial = remaining < total
+    rows = []
+    for p in sorted(targets, key=lambda p: p["ticket"]):
+        size = round(p["lots"] * 100)
+        count = min(remaining, size)
+        rows.append(
+            portfolio.leave(
+                book,
+                p,
+                quotes,
+                day,
+                "部分平仓" if count < size else "手动平仓",
+                lots=count / 100,
+            )
+        )
+        remaining -= count
+        if not remaining:
+            break
+    # An additional exit fee on a split can trigger a margin call.
+    forced = portfolio.risk(book, quotes, day, order["symbol"]) if partial else []
+    note = "强制平仓" if forced else ("部分平仓已成交" if partial else "平仓已成交")
+    return book, rows + forced, note
 
 
 def create(owner, cfg):
@@ -212,6 +270,8 @@ class Ledger:
         a = self.require(owner, ident)
         if a["version"] != cmd.version:
             raise ValueError("持仓已变化，请重新确认")
+        if cmd.side is not None and cmd.action != "close":
+            raise ValueError("仅按方向平仓时指定方向")
         if cmd.action == "cancel":
             if not self.pending.pop(ident, None):
                 raise ValueError("没有待成交指令")
@@ -222,17 +282,10 @@ class Ledger:
         symbol = cmd.symbol or a["config"]["symbol"]
         ticket = cmd.ticket
         if cmd.action == "close":
-            matches = [
-                p
-                for p in a["positions"]
-                if (ticket is None or p["ticket"] == ticket)
-                and (not cmd.symbol or cmd.symbol == p["symbol"])
-            ]
-            if len(matches) != 1:
-                raise ValueError("请指定要平仓的持仓编号")
-            symbol, ticket = matches[0]["symbol"], matches[0]["ticket"]
-            if cmd.lots is None or cmd.lots > matches[0]["lots"]:
-                raise ValueError("平仓手数必须大于零且不超过持仓手数")
+            matches, _ = close_targets(a, cmd.symbol, ticket, cmd.side, cmd.lots)
+            symbol = matches[0]["symbol"]
+            if cmd.side is None:
+                ticket = matches[0]["ticket"]
         else:
             if cmd.lots is None:
                 raise ValueError("请选择开仓手数")
@@ -289,29 +342,7 @@ class Ledger:
                     ):
                         raise ValueError("缺少可用的结算汇率")
                     if order["action"] == "close":
-                        p = next(
-                            p for p in a["positions"] if p["ticket"] == order["ticket"]
-                        )
-                        partial = order["lots"] < p["lots"]
-                        rows.append(
-                            portfolio.leave(
-                                a,
-                                p,
-                                quotes,
-                                day,
-                                "部分平仓" if partial else "手动平仓",
-                                lots=order["lots"],
-                            )
-                        )
-                        # A partial exit pays an additional fee while the
-                        # remaining leg still reserves its own closing cost.
-                        if partial:
-                            rows.extend(portfolio.risk(a, quotes, day, q["symbol"]))
-                        notes[ident] = (
-                            "强制平仓"
-                            if len(rows) > 1
-                            else ("部分平仓已成交" if partial else "平仓已成交")
-                        )
+                        a, rows, notes[ident] = fill_close(a, order, quotes, day)
                     else:
                         if any(p.get("stale") for p in a["positions"]):
                             raise ValueError("部分持仓估值已过期，暂停开仓")

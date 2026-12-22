@@ -2,6 +2,7 @@ import { tr } from "./i18n";
 import { display, offshoreReference, type FxMode } from "./homeFx";
 import { useDashboard } from "./useDashboard";
 import { useEffect, useState, useRef, type ReactNode } from "react";
+import { candleInside, followLatest, latestRange } from "./candleZoom";
 import * as charts from "echarts/core";
 import { CandlestickChart } from "echarts/charts";
 import { DataZoomComponent, MarkLineComponent } from "echarts/components";
@@ -115,11 +116,12 @@ export function PriceChart({
     };
     chart.getZr().on("mousemove", hoverAt);
     chart.getZr().on("click", pinAt);
-    const update = !!chart.getOption()?.dataZoom;
-    const windowStart = Math.max(
-      0,
-      bars.length - (chart.getWidth() < 520 ? 30 : 76),
-    );
+    const zoom = (
+      chart.getOption()?.dataZoom as
+        { start: number; end: number }[] | undefined
+    )?.[0];
+    const initial =
+      zoom ?? latestRange(bars.length, chart.getWidth() < 520 ? 30 : 76);
     chart.setOption(
       {
         animation: false,
@@ -141,14 +143,14 @@ export function PriceChart({
             formatter: (v: number) => fmt(v, unit ? 3 : decimals),
           },
         },
-        dataZoom: update
+        dataZoom: zoom
           ? undefined
           : [
               {
                 type: "inside",
+                id: candleInside,
                 zoomOnMouseWheel: "ctrl",
-                startValue: windowStart,
-                endValue: bars.length - 1,
+                ...initial,
               },
               {
                 type: "slider",
@@ -156,8 +158,7 @@ export function PriceChart({
                 bottom: 5,
                 borderColor: "#e2eaef",
                 brushSelect: false,
-                startValue: windowStart,
-                endValue: bars.length - 1,
+                ...initial,
                 fillerColor: "#198b771e",
               },
             ],
@@ -222,8 +223,10 @@ export function PriceChart({
       },
       { replaceMerge: ["series"] },
     );
+    const stop = candles ? followLatest(chart, initial) : undefined;
     return () => {
       if (chart.isDisposed()) return;
+      stop?.();
       chart.getZr().off("mousemove", hoverAt);
       chart.getZr().off("click", pinAt);
     };

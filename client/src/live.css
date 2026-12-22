@@ -58,6 +58,10 @@
   width: 48%;
   padding: 7px 10px;
 }
+.hc-form .fx-target select {
+  flex: 1;
+  min-width: 0;
+}
 .hc-form summary {
   cursor: pointer;
   color: var(--teal);

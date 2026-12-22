@@ -1,3 +1,4 @@
+import { positionCount } from "./positions";
 import { useState } from "react";
 import { DeleteSimulation } from "./DeleteSimulation";
 import { Panel, fmt } from "./common";
@@ -10,7 +11,7 @@ type Broker = {
   equity: number;
   day?: string;
   config: { name: string; currency: string };
-  positions: unknown[];
+  positions: { symbol: string; side: number }[];
   stale: boolean;
 };
 type Paper = {
@@ -48,7 +49,7 @@ export function AccountsDesk({
       day: a.day,
       nav: a.equity,
       currency: a.config.currency,
-      state: a.stale ? "行情待更新" : a.positions.length + " 个持仓",
+      state: a.stale ? "行情待更新" : positionCount(a.positions) + " 个持仓",
     })),
     ...(paper.value ?? [])
       .filter((a) => a.mode === "daily")

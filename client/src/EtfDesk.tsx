@@ -565,6 +565,9 @@ function Detail({
           <button onClick={() => go("ETF 回测")}>策略回测 →</button>
         </div>
         <Plot
+          key={code + period}
+          zoomAxes={[0, 1, 2]}
+          candle={type === "K 线"}
           height={535}
           option={{
             axisPointer: { link: [{ xAxisIndex: "all" }] },
@@ -582,10 +585,6 @@ function Detail({
                 sub +
                   (["成交额", "份额", "净申购"].includes(sub) ? " / 亿" : ""),
               ),
-            ],
-            dataZoom: [
-              { type: "inside", xAxisIndex: [0, 1, 2] },
-              { xAxisIndex: [0, 1, 2], height: 18, bottom: 9 },
             ],
             series: [
               type === "K 线"

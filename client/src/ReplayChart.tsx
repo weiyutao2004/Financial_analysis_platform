@@ -1,4 +1,10 @@
 import { useRef, useEffect, useState } from "react";
+import {
+  candleInside,
+  followLatest,
+  latestRange,
+  type ZoomRange,
+} from "./candleZoom";
 import * as charts from "echarts/core";
 import { CandlestickChart, ScatterChart } from "echarts/charts";
 import { DataZoomComponent, MarkLineComponent } from "echarts/components";
@@ -13,6 +19,7 @@ import {
   tone,
   type Trace,
 } from "./common";
+import { groupPositions } from "./positions";
 import { tr } from "./i18n";
 charts.use([
   CandlestickChart,
@@ -280,6 +287,7 @@ export function Tape({
     [picked, focus] = useState<number>(),
     [pinned, pin] = useState<number>();
   const el = useRef<HTMLDivElement>(null);
+  const zoom = useRef<{ key: string; range: ZoomRange } | null>(null);
   const rows = m.bars,
     last = rows.at(-1)!;
   const selected = rows[pinned ?? picked ?? rows.length - 1] || last;
@@ -325,9 +333,19 @@ export function Tape({
         itemStyle: { color: ["#386ccd", "#df9527", "#a38bdb"][k] },
         data: rows.map((b) => b[field] ?? null),
       }));
-    const levels = m.human.positions.flatMap((p) =>
+    const levels = groupPositions(m.human.positions).map((group) => ({
+      yAxis: group.price,
+      lineStyle: { color: me },
+      label: {
+        formatter: tr(group.side > 0 ? "多头均价" : "空头均价"),
+        position: group.side > 0 ? "insideStartTop" : "insideEndTop",
+        backgroundColor: "rgba(255,255,255,.85)",
+        padding: [1, 3],
+        color: me,
+      },
+    }));
+    const protection = m.human.positions.flatMap((p) =>
       [
-        [p.price, "入场", me],
         [
           p.stop ? p.price * (1 - (p.side * p.stop) / 100) : 0,
           "止损",
@@ -370,6 +388,16 @@ export function Tape({
     }));
     const lower = below !== "关闭";
     const axes = lower ? [0, 1] : [0];
+    const key = [m.id, m.span, m.phase === "done"].join("/");
+    const initial =
+      zoom.current?.key === key
+        ? zoom.current.range
+        : latestRange(
+            rows.length,
+            m.phase === "done"
+              ? Math.max(50, rows.filter((b) => b.end >= 0).length + 10)
+              : 110,
+          );
     c.setOption({
       animation: false,
       grid: lower
@@ -414,15 +442,8 @@ export function Tape({
         {
           type: "inside",
           xAxisIndex: axes,
-          start: Math.max(
-            0,
-            100 -
-              (m.phase === "done"
-                ? Math.max(50, rows.filter((b) => b.end >= 0).length + 10) * 100
-                : 11000) /
-                rows.length,
-          ),
-          end: 100,
+          id: candleInside,
+          ...initial,
         },
         {
           type: "slider",
@@ -448,7 +469,7 @@ export function Tape({
             silent: true,
             symbol: ["none", "none"],
             precision: 6,
-            data: levels,
+            data: [...levels, ...protection],
           },
         },
         ...lines(over, 0),
@@ -459,6 +480,9 @@ export function Tape({
     c.on("updateAxisPointer", (e: unknown) => {
       const k = (e as { axesInfo?: { value: number }[] }).axesInfo?.[0]?.value;
       if (k != null) focus(k);
+    });
+    followLatest(c, initial, (range) => {
+      zoom.current = { key, range };
     });
     c.getZr().on("globalout", () => focus(undefined));
     c.on("click", (e) => {

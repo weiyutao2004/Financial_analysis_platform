@@ -1,3 +1,5 @@
+import { groupPositions } from "./positions";
+import { PositionGroup } from "./PositionGroup";
 import { useEffect, useState, useRef } from "react";
 import {
   api,
@@ -394,6 +396,7 @@ function TradingPanel({
   });
   const [part, size] = useState(100);
   const a = m.human;
+  const groups = groupPositions(a.positions);
   return (
     <div className="stack">
       <Panel title="交易指令" actions={<strong>{m.cfg.maxLeverage}×</strong>}>
@@ -438,7 +441,7 @@ function TradingPanel({
         </div>
       </Panel>
       {!!a.positions.length && (
-        <Panel title={"当前持仓 · " + a.positions.length}>
+        <Panel title={"当前持仓 · " + groups.length}>
           <div className="lab-form">
             <Field
               title="平仓比例 %"
@@ -447,40 +450,44 @@ function TradingPanel({
               max={100}
               onChange={size}
             />
-            {a.positions.map((p) => (
-              <div className="lab-box" key={p.ticket}>
-                <div className="lab-row">
-                  <b>
-                    #{p.ticket} {p.side > 0 ? "做多" : "做空"} {p.leverage}×
-                  </b>
-                  <b className={tone(p.floatPnl)}>{signed(p.floatPnl)}</b>
-                </div>
-                <small>
-                  {fmt(p.price, 5)} · SL {p.stop}% · TP {p.take}%
-                </small>
-                <div className="tools">
-                  <button
-                    disabled={disabled}
-                    onClick={() =>
-                      send("close", { ticket: p.ticket, percent: part })
-                    }
-                  >
-                    平仓
-                  </button>
-                  <button
-                    disabled={disabled}
-                    onClick={() =>
-                      send("modify", {
-                        ticket: p.ticket,
-                        stop: terms.stop,
-                        take: terms.take,
-                      })
-                    }
-                  >
-                    应用上方止损止盈
-                  </button>
-                </div>
-              </div>
+            {groups.map((group) => (
+              <PositionGroup key={group.key} group={group}>
+                {group.tickets.map((p) => (
+                  <div className="lab-box" key={p.ticket}>
+                    <div className="lab-row">
+                      <b>
+                        #{p.ticket} {p.side > 0 ? "做多" : "做空"} {p.leverage}×
+                      </b>
+                      <b className={tone(p.floatPnl)}>{signed(p.floatPnl)}</b>
+                    </div>
+                    <small>
+                      {fmt(p.price, 5)} · SL {p.stop}% · TP {p.take}%
+                    </small>
+                    <div className="tools">
+                      <button
+                        disabled={disabled}
+                        onClick={() =>
+                          send("close", { ticket: p.ticket, percent: part })
+                        }
+                      >
+                        平仓
+                      </button>
+                      <button
+                        disabled={disabled}
+                        onClick={() =>
+                          send("modify", {
+                            ticket: p.ticket,
+                            stop: terms.stop,
+                            take: terms.take,
+                          })
+                        }
+                      >
+                        应用上方止损止盈
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </PositionGroup>
             ))}
             <button disabled={disabled} onClick={() => send("all")}>
               全部平仓

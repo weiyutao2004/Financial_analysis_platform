@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, download, Export, fmt, type Market } from "./common";
+import { candleInside, followLatest } from "./candleZoom";
 import * as charts from "echarts/core";
 import { ScatterChart, CandlestickChart } from "echarts/charts";
 import {
@@ -221,11 +222,16 @@ export function Grid({
 export function Plot({
   option,
   height = 285,
+  zoomAxes,
+  candle = false,
 }: {
+  zoomAxes?: number[];
+  candle?: boolean;
   option: object;
   height?: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const zoom = useRef({ start: 0, end: 100 });
   useEffect(() => {
     const el = ref.current!,
       chart = charts.init(el);
@@ -238,7 +244,8 @@ export function Plot({
   }, []);
   useEffect(() => {
     const chart = charts.getInstanceByDom(ref.current!);
-    chart?.setOption(
+    if (!chart) return;
+    chart.setOption(
       {
         animation: false,
         color: [
@@ -256,10 +263,25 @@ export function Plot({
           valueFormatter: (v: number) => fmt(v, 4),
         },
         ...option,
+        ...(zoomAxes && {
+          dataZoom: [
+            {
+              id: candleInside,
+              type: "inside",
+              xAxisIndex: zoomAxes,
+              ...(candle && zoom.current),
+            },
+            { type: "slider", xAxisIndex: zoomAxes, height: 18, bottom: 9 },
+          ],
+        }),
       },
       true,
     );
-  }, [option]);
+    if (candle)
+      return followLatest(chart, zoom.current, (range) => {
+        zoom.current = range;
+      });
+  }, [option, candle, zoomAxes]);
   return <div ref={ref} style={{ height, width: "100%" }} />;
 }
 export function Timeline({

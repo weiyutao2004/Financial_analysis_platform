@@ -251,3 +251,24 @@
   color: #975700;
   line-height: 1.55;
 }
+.position-group {
+  background: #f3f8fa;
+  border-radius: 9px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.position-group summary {
+  padding: 12px 14px;
+  cursor: pointer;
+}
+.position-group summary b + b {
+  float: right;
+}
+.position-group summary small {
+  display: block;
+  margin-top: 6px;
+}
+.position-group > .lab-box {
+  border-top: 1px solid #dfebef;
+  border-radius: 0;
+}
