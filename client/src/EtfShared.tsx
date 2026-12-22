@@ -7,6 +7,7 @@ import {
   DataZoomComponent,
   LegendComponent,
   MarkPointComponent,
+  MarkAreaComponent,
 } from "echarts/components";
 import { tr } from "./i18n";
 import "./etf.css";
@@ -17,6 +18,7 @@ charts.use([
   DataZoomComponent,
   LegendComponent,
   MarkPointComponent,
+  MarkAreaComponent,
 ]);
 export type Product = {
   code: string;
@@ -288,7 +290,9 @@ export function Timeline({
   dates,
   lines,
   marks,
+  bands,
 }: {
+  bands?: { name: string; start: string; end: string; color: string }[];
   dates: string[];
   lines: { name: string; data: (number | null)[] }[];
   marks?: {
@@ -310,6 +314,21 @@ export function Timeline({
           name: tr(l.name),
           type: "line",
           symbol: "none",
+          markArea:
+            !i && bands
+              ? {
+                  silent: true,
+                  label: { position: "insideTop", color: "#49637c" },
+                  data: bands.map((b) => [
+                    {
+                      xAxis: b.start,
+                      name: tr(b.name),
+                      itemStyle: { color: b.color },
+                    },
+                    { xAxis: b.end },
+                  ]),
+                }
+              : undefined,
           markPoint: !i && marks ? { symbolSize: 34, data: marks } : undefined,
         })),
       }}

@@ -260,3 +260,25 @@
     font-size: 11px;
   }
 }
+
+.local-studio .code-view {
+  box-sizing: border-box;
+  max-height: 420px;
+  overflow: auto;
+  background: #11293e;
+  color: #f4f8ff;
+  border-radius: 8px;
+  padding: 16px;
+  font: 13px/1.55 monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.local-studio :is(small, h2) {
+  overflow-wrap: anywhere;
+}
+.local-studio .hc-row {
+  flex-wrap: wrap;
+}
+.local-studio select {
+  max-width: 100%;
+}

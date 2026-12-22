@@ -332,6 +332,12 @@ def remove(ident: int, version: int, request: Request):
     # automation.persist. A late worker must match an active plan to write.
     with studio.mutations, store.engine.begin() as db:
         owned = (books.c.owner == uid) & (books.c.id == ident)
+        dep = automation.current(db, uid, ident)
+        if dep and dep.config.get("run"):
+            from .local_live import find as find_run
+            from .local_live import finish
+
+            finish(db, find_run(db, uid, dep.config["run"]))
         for table in (automation.deployments, automation.events):
             db.execute(
                 table.delete().where(table.c.book == ident, table.c.owner == uid)
@@ -376,4 +382,9 @@ def action(ident: int, body: Action, request: Request):
             != 1
         ):
             raise HTTPException(409, "账户已变更，请刷新")
+        dep = automation.current(db, uid, ident)
+        if dep and dep.config.get("run"):
+            from .local_live import record as journal_record
+
+            journal_record(db, uid, dep.config["run"], row.payload, True, None)
     return response(find(uid, ident))

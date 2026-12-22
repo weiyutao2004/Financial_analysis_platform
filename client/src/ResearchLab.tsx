@@ -218,7 +218,7 @@ export function ResearchDocs() {
         }
       >
         <p>
-          外部令牌仅允许读取公共研究数据。策略运行、下单和账户访问需要站内登录。请使用
+          研究令牌只读公共行情。上传报告和模拟实测请在「本地策略」创建专用令牌。请使用
           HTTPS。
         </p>
         <code>{location.origin}/api/research/v1/</code>

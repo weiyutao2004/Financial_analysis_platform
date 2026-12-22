@@ -206,7 +206,7 @@ def target(value, universe):
     return value
 
 
-def decision(vm, p, cfg, i, model, portfolio):
+def decision(vm, p, cfg, i, model, portfolio, params=None):
     # Send only this date's permitted history. No future rows are mounted.
     days = p.days[max(0, i - 59) : i + 1]
 
@@ -239,6 +239,7 @@ def decision(vm, p, cfg, i, model, portfolio):
         model=model,
         x=ft.features(p, cfg, i),
         portfolio=portfolio,
+        **({"params": params} if params is not None else {}),
         bars={c: [safe(p.raw(c, d)) for d in days] for c in cfg.versions},
         curves=[p.curves.get(d, {}) for d in p.days[max(0, i - 60) : i]],
     )
@@ -247,7 +248,7 @@ def decision(vm, p, cfg, i, model, portfolio):
     return target(response["weights"], cfg.versions)
 
 
-def run(plan, calendar, check=lambda: None, locked=None):
+def run(plan, calendar, check=lambda: None, locked=None, *, in_sample=False):
     p = ft.panel(plan, calendar)
     test = locked is not None
     with Sandbox(check) as vm:
@@ -286,7 +287,7 @@ def run(plan, calendar, check=lambda: None, locked=None):
         terms = Strategy(**args, weights={cfg.symbol: 100})
         book = Ledger(terms, cfg.versions)
         bench = Ledger(terms, cfg.versions)
-        span = cfg.test if test else cfg.validation
+        span = cfg.train if in_sample else cfg.test if test else cfg.validation
         prior = {}
         series = []
         signals = []
@@ -302,7 +303,10 @@ def run(plan, calendar, check=lambda: None, locked=None):
             bench.open(d, today, prior)
             if not prior:
                 bench.pending = (d, {cfg.benchmark: 1.0})
-            if len(series) % spec.every == 0:
+            # During the in-sample replay the first rolling factors may still
+            # be warming up. Do not pass incomplete training vectors to a fit.
+            warming = in_sample and spec.train and None in ft.features(p, cfg, i)
+            if len(series) % spec.every == 0 and not warming:
                 w = decision(
                     vm,
                     p,
@@ -347,12 +351,36 @@ def run(plan, calendar, check=lambda: None, locked=None):
         }
 
 
+def local_config(plan, spec):
+    return ft.Dataset(
+        symbol=plan.symbol,
+        benchmark=plan.benchmark,
+        versions=plan.versions,
+        snapshot=plan.snapshot,
+        factors=[ft.Feature(key=k, window=n, lag=l) for k, n, l in spec.features],
+    )
+
+
+def inspect_local(plan):
+    # Only the isolated guest gets to import/execute uploaded Python.
+    with Sandbox() as vm:
+        spec = Spec.model_validate(vm.ask(source=plan.source))
+    local_config(plan, spec)
+    if plan.every != spec.every:
+        raise ValueError("调仓频率与源码 EVERY 不一致")
+    return spec.model_dump(mode="json")
+
+
 def live(plan, locked, p, account, check):
     with Sandbox(check) as vm:
         spec = Spec.model_validate(vm.ask(source=plan.source))
         if spec.model_dump(mode="json") != locked["spec"]:
             raise ValueError("策略参数发生变化")
-        cfg = configuration(plan, spec)
+        cfg = (
+            local_config(plan, spec)
+            if "parameters" in locked
+            else configuration(plan, spec)
+        )
         weights = decision(
             vm,
             p,
@@ -360,5 +388,6 @@ def live(plan, locked, p, account, check):
             p.days.index(account["day"]),
             locked["model"],
             {k: account["ledger"][k] for k in ("cash", "nav", "positions")},
+            params=locked.get("parameters"),
         )
         return weights, vm.logs

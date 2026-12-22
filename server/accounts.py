@@ -606,7 +606,17 @@ def resume(request: Request):
 
 
 def purge(feed):
-    from . import arena, automation, etf_paper, intraday, research_api, studio, training
+    from . import (
+        arena,
+        automation,
+        etf_paper,
+        intraday,
+        local_live,
+        local_strategy,
+        research_api,
+        studio,
+        training,
+    )
 
     p = store.pauses
     with auth_lock, feed.lock, store.engine.begin() as db:
@@ -627,6 +637,13 @@ def purge(feed):
                 automation.events,
                 etf_paper.books,
                 research_api.tokens,
+                local_live.runs,
+                local_live.journal,
+                local_strategy.requests,
+                local_strategy.tokens,
+                local_strategy.reports,
+                local_strategy.versions,
+                local_strategy.projects,
                 store.simulations,
                 store.research_log,
                 training.games,

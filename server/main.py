@@ -33,6 +33,8 @@ from . import (
     etf_paper,
     fund_rates,
     home,
+    local_live,
+    local_strategy,
     maintenance,
     onshore,
     quality,
@@ -131,7 +133,15 @@ def authorize(request):
         return 403, "请求来源无效"
     if path in ("/api/session", "/api/login"):
         return
-    token = research_api.read_auth(request)
+    if path.startswith(local_strategy.PREFIX + "/") and request.method == "POST":
+        length = request.headers.get("content-length", "")
+        if not length.isdigit():
+            return 411, "请提供请求长度"
+        if len(length) > 8 or int(length) > 8 * 1024 * 1024:
+            return 413, "本地策略请求超过 8 MiB"
+    token = local_strategy.token_auth(request)
+    if token is None:
+        token = research_api.read_auth(request)
     if token is not None:
         return None if token is True else token
     item = accounts.identify(request)
@@ -220,6 +230,8 @@ app.include_router(research_api.router)
 app.include_router(research_api.admin)
 app.include_router(etf_paper.router)
 app.include_router(studio.router)
+app.include_router(local_strategy.router)
+app.include_router(local_live.router)
 app.include_router(automation.router)
 
 

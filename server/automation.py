@@ -53,7 +53,8 @@ events = Table(
 
 class Setup(Input):
     mode: Literal["observe", "auto"] = "observe"
-    source: Literal["rule", "python"] = "rule"
+    source: Literal["rule", "python", "local"] = "rule"
+    run: str | None = None
     job: int | None = Field(None, ge=1, le=2147483647)
     frequency: int = Field(5, ge=1, le=250)
     limit: float = Field(80, gt=0, le=100)
@@ -74,6 +75,10 @@ def following(d):
 
 
 def validate(db, uid, setup, a):
+    if setup.source == "local":
+        from .local_live import validate_local
+
+        return validate_local(db, uid, setup, a)
     cfg = studio.require(
         db, uid, setup.mode, *(["python"] if setup.source == "python" else [])
     )
@@ -127,6 +132,8 @@ def state(ident: int, request: Request):
 @router.post("/automation/{ident}")
 def deploy(ident: int, body: Setup, request: Request):
     uid = request.state.user
+    if body.source == "local" or body.run:
+        raise HTTPException(422, "请从本地策略启用")
     row = paper.find(uid, ident)
     a = row.payload
     if a["config"]["mode"] != "daily" or a["ledger"]["pending"]:
@@ -134,6 +141,8 @@ def deploy(ident: int, body: Setup, request: Request):
     with studio.mutations, store.engine.begin() as db:
         grants = validate(db, uid, body, a)
         dep = current(db, uid, ident)
+        if dep and dep.config.get("run"):
+            raise HTTPException(409, "请先停止本地实测")
         if dep and dep.active:
             raise HTTPException(409, "请先暂停当前策略")
         if (
@@ -202,6 +211,8 @@ def guard_manual(db, uid, ident, a, op):
     dep = current(db, uid, ident)
     if dep and dep.active:
         raise HTTPException(409, "自动运行中，手动操作前请先暂停")
+    if dep and dep.config.get("run") and op != "advance":
+        raise HTTPException(409, "手动交易前请停止本地策略")
     if op == "cancel" and a["ledger"]["pending"] and a["signals"][-1].get("locked"):
         raise HTTPException(409, "自动计划已锁定，不可撤销")
 
@@ -274,6 +285,12 @@ def persist(dep, row, changed, message, event=None, stop=False):
                 )
             )
 
+        if dep.config.get("run") and (changed or event):
+            from .local_live import record
+
+            record(db, uid, dep.config["run"], row.payload, changed, event)
+    return True
+
 
 def advance(row, a, days, prepared):
     _cfg, (data, _, _) = prepared
@@ -291,7 +308,7 @@ def advance(row, a, days, prepared):
     )
 
 
-def tick(dep, row):
+def tick(dep, row, submission=None):
     a = row.payload
     uid = dep.owner
     setup = Setup.model_validate(dep.config)
@@ -314,11 +331,29 @@ def tick(dep, row):
         raise ValueError("收盘前等待日线确认")
     progressed = end > a["day"]
     if progressed:
+        missed = None
+        if setup.run and not a["ledger"]["pending"]:
+            with store.engine.connect() as db:
+                previous = db.scalar(
+                    select(events.c.day).where(
+                        events.c.owner == uid,
+                        events.c.book == row.id,
+                        events.c.day == a["day"],
+                    )
+                )
+            if not previous:
+                missed = {
+                    "day": a["day"],
+                    "next": following(a["day"]),
+                    "at": stamp,
+                    "config": dep.config,
+                    "state": "missed",
+                }
         advance(row, a, end, (cfg, inputs))
         if a["hold"]:
             raise ValueError(a["hold"])
         # Post the locked fills even if the next signal subsequently fails.
-        persist(dep, row, True, "已同步日线")
+        persist(dep, row, True, "已同步日线", missed)
         return True
     d = a["day"]
     if a["ledger"]["pending"]:
@@ -329,7 +364,12 @@ def tick(dep, row):
             if dep.message == "已启用，等待检查":
                 persist(dep, row, False, "本交易日已有记录，等待下个交易日")
             return False
-        start = db.scalar(select(func.min(events.c.day)).where(cond))
+        if setup.run:
+            from .local_live import find
+
+            start = find(db, uid, setup.run).initial["d"]
+        else:
+            start = db.scalar(select(func.min(events.c.day)).where(cond))
     if d != end or any(
         max(b) != d or b[d]["flags"] or b[d]["c"] != a["last"][c]["c"]
         for c, b in data.items()
@@ -357,39 +397,49 @@ def tick(dep, row):
         persist(dep, row, False, "非调仓日，已估值", {**rec, "state": "hold"})
         return False
     logs = []
-    if setup.source == "python":
+    if setup.source in ("python", "local"):
         with store.engine.connect() as db:
-            job = studio.find(db, uid, setup.job)
-        p = ft.Panel(
-            data, days, ft.rates(store.market(cfg.snapshot)) if cfg.snapshot else {}
-        )
-        try:
-            w, logs = runner.live(
-                runner.Plan.model_validate(job.plan),
-                job.report["validation"],
-                p,
-                a,
-                check,
+            if setup.source == "local":
+                from .local_live import live_inputs
+
+                plan, locked = live_inputs(db, uid, setup.run)
+            else:
+                job = studio.find(db, uid, setup.job)
+                plan, locked = (
+                    runner.Plan.model_validate(job.plan),
+                    job.report["validation"],
+                )
+        if setup.run and plan.mode == "B":
+            if submission is None:
+                return False
+            from .local_live import accept
+
+            w = accept(submission, dep, row, plan, rec)
+        else:
+            p = ft.Panel(
+                data, days, ft.rates(store.market(cfg.snapshot)) if cfg.snapshot else {}
             )
-        except (ValueError, ArithmeticError, KeyError, OSError, RecursionError):
-            persist(
-                dep,
-                row,
-                False,
-                "策略运行失败，已暂停。请检查输入、代码和资源限制。",
-                stop=True,
-            )
-            return False
+            try:
+                w, logs = runner.live(plan, locked, p, a, check)
+            except (ValueError, ArithmeticError, KeyError, OSError, RecursionError):
+                persist(
+                    dep,
+                    row,
+                    False,
+                    "策略运行失败，已暂停。请检查输入、代码和资源限制。",
+                    stop=True,
+                )
+                return False
         if w is not None:
             a["ledger"]["pending"] = (d, w)
             a["signals"].append(
                 {
                     "d": d,
                     "at": accounts.now(),
-                    "kind": "python",
+                    "kind": setup.source,
                     "target": w,
                     "state": "pending",
-                    "job": job.id,
+                    **({"run": setup.run} if setup.run else {"job": job.id}),
                     "versions": cfg.versions,
                 }
             )

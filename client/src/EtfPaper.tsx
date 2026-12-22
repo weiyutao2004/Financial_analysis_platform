@@ -671,88 +671,94 @@ function Schedule({
       {(msg || d.message) && (
         <p className={msg ? "warning" : "strategy-info"}>{msg || d.message}</p>
       )}
-      <details className="explain">
-        <summary>
-          {d.active ? "查看运行设置" : "配置每日计划"} ·{" "}
-          {cfg.source === "rule" ? rules[a.config.rule] : "Python"}{" "}
-          {cfg.job ? "#" + cfg.job : ""}
-        </summary>
-        <fieldset disabled={busy || d.active} className="plan">
-          <div className="et-fields">
-            <label>
-              运行方式
-              <select
-                value={cfg.mode}
-                onChange={(e) => set({ mode: e.target.value })}
-              >
-                <option value="observe">仅观察</option>
-                <option value="auto">自动模拟</option>
-              </select>
-            </label>
-            <label>
-              信号来源
-              <select
-                value={cfg.source}
-                onChange={(e) => set({ source: e.target.value, job: null })}
-              >
-                <option value="rule">账户规则</option>
-                <option value="python">Python 策略</option>
-              </select>
-            </label>
-            {cfg.source !== "rule" && (
+      {cfg.source === "local" ? (
+        <p className="strategy-info">
+          本地策略 · 在「策略研究 → 本地策略」中管理执行方式与冻结版本。
+        </p>
+      ) : (
+        <details className="explain">
+          <summary>
+            {d.active ? "查看运行设置" : "配置每日计划"} ·{" "}
+            {cfg.source === "rule" ? rules[a.config.rule] : "Python"}{" "}
+            {cfg.job ? "#" + cfg.job : ""}
+          </summary>
+          <fieldset disabled={busy || d.active} className="plan">
+            <div className="et-fields">
               <label>
-                已完成测试
+                运行方式
                 <select
-                  value={cfg.job ?? ""}
-                  onChange={(e) => set({ job: +e.target.value || null })}
+                  value={cfg.mode}
+                  onChange={(e) => set({ mode: e.target.value })}
                 >
-                  <option value="">选择匹配版本</option>
-                  {versions.value
-                    ?.filter(
-                      (r) =>
-                        r.status === "complete" &&
-                        eligible(r.symbol, r.benchmark, r.end),
-                    )
-                    .map((r) => (
-                      <option key={r.id} value={r.id}>
-                        #{r.id} {r.name}
-                      </option>
-                    ))}
+                  <option value="observe">仅观察</option>
+                  <option value="auto">自动模拟</option>
                 </select>
               </label>
-            )}
-          </div>
-          <Numbers
-            values={cfgNumbers(cfg)}
-            labels={
-              cfg.source === "rule"
-                ? { frequency: "调仓间隔（交易日）", ...risk }
-                : risk
-            }
-            edit={set}
-          />
-          <p>
-            仅观察会记录信号。自动模拟在下一交易日 09:15
-            前锁定计划，逾期不追单。模型沿用测试时的调仓频率。暂停后已锁定的计划可通过同步日线结算。
-          </p>
-          {!d.active && (
-            <div className="tools">
-              <button
-                className="primary"
-                disabled={!allowed || !!a.ledger.pending}
-                onClick={() => send("")}
-              >
-                启用计划
-              </button>
-              {!allowed
-                ? "需有效授权和相应运行环境"
-                : a.ledger.pending
-                  ? "请先处理待执行计划"
-                  : ""}
+              <label>
+                信号来源
+                <select
+                  value={cfg.source}
+                  onChange={(e) => set({ source: e.target.value, job: null })}
+                >
+                  <option value="rule">账户规则</option>
+                  <option value="python">Python 策略</option>
+                </select>
+              </label>
+              {cfg.source !== "rule" && (
+                <label>
+                  已完成测试
+                  <select
+                    value={cfg.job ?? ""}
+                    onChange={(e) => set({ job: +e.target.value || null })}
+                  >
+                    <option value="">选择匹配版本</option>
+                    {versions.value
+                      ?.filter(
+                        (r) =>
+                          r.status === "complete" &&
+                          eligible(r.symbol, r.benchmark, r.end),
+                      )
+                      .map((r) => (
+                        <option key={r.id} value={r.id}>
+                          #{r.id} {r.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              )}
             </div>
-          )}
-        </fieldset>
-      </details>
+            <Numbers
+              values={cfgNumbers(cfg)}
+              labels={
+                cfg.source === "rule"
+                  ? { frequency: "调仓间隔（交易日）", ...risk }
+                  : risk
+              }
+              edit={set}
+            />
+            <p>
+              仅观察会记录信号。自动模拟在下一交易日 09:15
+              前锁定计划，逾期不追单。模型沿用测试时的调仓频率。暂停后已锁定的计划可通过同步日线结算。
+            </p>
+            {!d.active && (
+              <div className="tools">
+                <button
+                  className="primary"
+                  disabled={!allowed || !!a.ledger.pending}
+                  onClick={() => send("")}
+                >
+                  启用计划
+                </button>
+                {!allowed
+                  ? "需有效授权和相应运行环境"
+                  : a.ledger.pending
+                    ? "请先处理待执行计划"
+                    : ""}
+              </div>
+            )}
+          </fieldset>
+        </details>
+      )}
       {!!d.events.length && (
         <details className="explain">
           <summary>运行记录 · {d.events.length}</summary>

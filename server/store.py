@@ -97,7 +97,7 @@ def initialize():
         tables = set(inspect(db).get_table_names())
         if {"user_invites", "etf_experiments"} & tables:
             raise RuntimeError(
-                "此数据库不兼容 v0.17。请保留原库，使用空数据库重新部署。"
+                "此数据库不兼容 v0.18。请保留原库，使用空数据库重新部署。"
             )
         schema.create_all(db)
 

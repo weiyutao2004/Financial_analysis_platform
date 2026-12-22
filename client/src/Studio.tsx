@@ -32,6 +32,7 @@ import {
 import { tr } from "./i18n";
 
 type Rights = {
+  local: boolean;
   python: boolean;
   observe: boolean;
   auto: boolean;
@@ -108,7 +109,13 @@ type Run = {
   hash: string;
   plan: Plan;
   error: string;
-  report: { validation?: Result; test?: Result; overlap?: number };
+  report: {
+    train?: Result;
+    trainWarning?: string;
+    validation?: Result;
+    test?: Result;
+    overlap?: number;
+  };
 };
 const templates = [
   `FEATURES = [("momentum", 20, 0), ("vol", 20, 0), ("G30_d", 5, 1)]
@@ -138,8 +145,8 @@ const status: Record<string, string> = {
   saved: "已保存",
   queued: "排队中",
   running: "正在训练",
-  validated: "等待锁定",
-  locked: "已锁定",
+  validated: "历史验证",
+  locked: "排队中",
   testing: "正在评估",
   complete: "已完成",
   failed: "失败",
@@ -310,6 +317,7 @@ function Documentation({
 
 function Editor({
   obj,
+  go,
   access,
   project,
   can,
@@ -332,7 +340,7 @@ function Editor({
     [id, choose] = useState(0),
     [rev, reload] = useState(0);
   const [plan, edit] = useState<Plan>(() => fresh(obj)),
-    [validation, preview] = useState(false),
+    [segment, preview] = useState("分段总览"),
     [message, warn] = useState(""),
     [busy, lock] = useState(false);
   const [dirty, mark] = useState(false),
@@ -370,7 +378,7 @@ function Editor({
     setPlan({ ...p, project: p.project || key() }, r, changed);
     choose(n);
     view("edit");
-    preview(false);
+    preview("分段总览");
     show("");
   }
   function patch(v: Partial<Plan>) {
@@ -509,11 +517,6 @@ function Editor({
   }
   async function run(op: string) {
     if (busy || (running && op !== "cancel") || (op === "run" && !can)) return;
-    if (
-      op === "test" &&
-      !confirm(tr("锁定本版本并评估测试集？每个版本只能评估一次。"))
-    )
-      return;
     lock(true);
     warn("");
     try {
@@ -524,11 +527,11 @@ function Editor({
           plan,
         );
         choose(r.id);
-        preview(false);
+        preview("分段总览");
         view("result");
       } else {
         await api("studio/" + id + "/" + op, {});
-        preview(false);
+        preview("分段总览");
       }
       update();
     } catch (e) {
@@ -551,10 +554,15 @@ function Editor({
         JSON.stringify(plan[k as keyof Plan]) !==
           JSON.stringify(snap[k as keyof Plan]),
     );
-  const result = validation
-    ? job?.report.validation
-    : (job?.report.test ?? job?.report.validation);
-  const isTest = !!result && result === job?.report.test;
+  const parts = (
+    [
+      ["训练集", job?.report.train, "#e8eff8a6"],
+      ["验证集", job?.report.validation, "#e1f4eda6"],
+      ["样本外", job?.report.test, "#fff0d8a6"],
+    ] as const
+  ).flatMap(([name, data, color]) => (data ? [{ name, data, color }] : []));
+  const result =
+    parts.find((p) => p.name === segment)?.data ?? parts.at(-1)?.data;
   const latestFor = (d: Draft) =>
     revisions.find((v) => v.project === d.plan.project);
   if (tab === "list")
@@ -563,6 +571,7 @@ function Editor({
         <div className="hc-row">
           <h2>我的策略</h2>
           <small>{reason || "Python · ETF"}</small>
+          {!admin && <button onClick={() => go("本地策略")}>本地策略</button>}
           <button className="hc-end" onClick={docs}>
             API 文档
           </button>
@@ -737,7 +746,7 @@ function Editor({
                   value={id}
                   onChange={(e) => {
                     choose(+e.target.value);
-                    preview(false);
+                    preview("分段总览");
                     warn("");
                   }}
                 >
@@ -748,23 +757,11 @@ function Editor({
                   ))}
                 </select>
               )}
-              {tab === "result" && job?.status === "validated" && (
-                <button
-                  className="primary"
-                  disabled={!can || busy}
-                  onClick={() => run("test")}
-                >
-                  锁定并评估测试集
+              {tab === "result" && job?.status === "complete" && !admin && (
+                <button className="primary" onClick={() => view("forward")}>
+                  转模拟实测 →
                 </button>
               )}
-              {tab === "result" &&
-                job?.status === "complete" &&
-                isTest &&
-                !admin && (
-                  <button className="primary" onClick={() => view("forward")}>
-                    转模拟实测 →
-                  </button>
-                )}
               {running && (
                 <button disabled={busy} onClick={() => run("cancel")}>
                   取消任务
@@ -857,18 +854,15 @@ function Editor({
           ) : (
             <>
               <div className="hc-row filebar">
-                {job.report.test ? (
+                {parts.length ? (
                   <Tabs
-                    options={["验证集", "锁定测试集"]}
-                    value={validation ? "验证集" : "锁定测试集"}
-                    onChange={(v) => preview(v === "验证集")}
+                    options={["分段总览", ...parts.map((p) => p.name)]}
+                    value={segment}
+                    onChange={preview}
                   />
                 ) : (
                   <b>{status[job.status]}</b>
                 )}
-                <small>
-                  {result?.series[0].d} — {result?.series.at(-1)?.d}
-                </small>
                 <button className="hc-end" onClick={() => show("details")}>
                   代码与参数
                 </button>
@@ -882,11 +876,18 @@ function Editor({
                   个已评估版本重叠，结果仅供比较。
                 </div>
               )}
-              {result ? (
+              {job.report.trainWarning && (
+                <p className="warning">
+                  训练期未生成净值 · {job.report.trainWarning}
+                </p>
+              )}
+              {result && segment === "分段总览" ? (
+                <Segments parts={parts} capital={job.plan.capital} />
+              ) : result ? (
                 <Report
-                  key={id + String(isTest)}
+                  key={id + segment}
                   data={result}
-                  name={isTest ? "测试集" : "验证集"}
+                  name={segment}
                   plan={job.plan}
                   explain={admin ? undefined : explain}
                   id={id}
@@ -993,7 +994,7 @@ function Editor({
               <Numbers values={costsOf(plan)} labels={costNames} edit={patch} />
             </details>
             <p>
-              验证与测试分开运行。训练仅接收标签已到期的样本。信号按收盘生成，下个交易日开盘模拟成交。
+              一次运行依次完成模型拟合、验证和样本外评估。训练仅接收标签已到期的样本。信号按收盘生成，下个交易日开盘模拟成交。
             </p>
 
             <button className="primary" onClick={() => show("")}>
@@ -1150,7 +1151,7 @@ function Report({
   );
 }
 
-type PaperSummary = {
+export type PaperSummary = {
   strategy?: { job: number; active: boolean };
   id: number;
   name: string;
@@ -1252,8 +1253,8 @@ function Forward({
     return (
       <div className="studio-empty">
         {admin
-          ? "管理员可运行验证和锁定测试。模拟实测使用个人账户。"
-          : "请先完成锁定测试"}
+          ? "管理员可运行分段回测。模拟实测使用个人账户。"
+          : "请先完成分段回测"}
       </div>
     );
   return (
@@ -1323,7 +1324,7 @@ function Forward({
         </div>
       )}
       <p>
-        交易日收盘后检查，最早下一交易日开盘模拟成交。实测绑定本次锁定的代码和模型，后续修改草稿不会影响运行。
+        交易日收盘后检查，最早下一交易日开盘模拟成交。实测绑定本次回测的代码和模型，后续修改草稿不会影响运行。
       </p>
       <p>
         {bound
@@ -1488,14 +1489,14 @@ function Grant({ user, done }: { user: Member; done: () => void }) {
   return (
     <>
       <div className="et-row">
-        {(["python", "observe", "auto"] as const).map((k, i) => (
+        {(["python", "observe", "auto", "local"] as const).map((k, i) => (
           <label key={k} className="et-check">
             <input
               type="checkbox"
               checked={r[k]}
               onChange={(e) => set({ ...r, [k]: e.target.checked })}
             />
-            {["Python 回测", "仅观察", "自动模拟"][i]}
+            {["Python 回测", "仅观察", "自动模拟", "本地策略"][i]}
           </label>
         ))}
       </div>
@@ -1513,7 +1514,7 @@ function Grant({ user, done }: { user: Member; done: () => void }) {
         />
       </div>
       <Numbers
-        labels={{ daily: "每日验证次数", slots: "同时运行账户数" }}
+        labels={{ daily: "每日回测次数", slots: "同时运行账户数" }}
         values={{ daily: r.daily, slots: r.slots }}
         edit={(v) => set({ ...r, ...v })}
       />
@@ -1526,5 +1527,88 @@ function Grant({ user, done }: { user: Member; done: () => void }) {
         保存授权
       </button>
     </>
+  );
+}
+
+function Segments({
+  parts,
+  capital,
+}: {
+  parts: { name: string; data: Result; color: string }[];
+  capital: number;
+}) {
+  const [chart, pick] = useState("累计收益");
+  let nav = 1,
+    benchmark = 1,
+    high = 1;
+  const series = parts.flatMap(({ data }) => {
+    const points = data.series.map((p) => {
+      const value = (nav * p.nav) / capital;
+      high = Math.max(high, value);
+      return {
+        d: p.d,
+        nav: value,
+        benchmark: (benchmark * p.benchmark) / capital,
+        dd: value / high - 1,
+      };
+    });
+    nav = points.at(-1)!.nav;
+    benchmark = points.at(-1)!.benchmark;
+    return points;
+  });
+  return (
+    <div className="studio-report">
+      <div className="hc-row">
+        <Tabs options={["累计收益", "回撤"]} value={chart} onChange={pick} />
+        <small>
+          各段按相同本金独立起算，图中按收益率衔接。训练集为样本内拟合，不能代表未来收益。
+        </small>
+      </div>
+      <Timeline
+        key={chart}
+        dates={series.map((r) => r.d)}
+        bands={parts.map(({ name, data, color }) => ({
+          name,
+          color,
+          start: data.series[0].d,
+          end: data.series.at(-1)!.d,
+        }))}
+        lines={
+          chart === "回撤"
+            ? [{ name: "回撤 %", data: series.map((r) => 100 * r.dd) }]
+            : [
+                { name: "策略 %", data: series.map((r) => 100 * (r.nav - 1)) },
+                {
+                  name: "基准 %",
+                  data: series.map((r) => 100 * (r.benchmark - 1)),
+                },
+              ]
+        }
+      />
+      <Grid
+        headers={[
+          "区间",
+          "起始日",
+          "结束日",
+          "策略收益",
+          "基准收益",
+          "年化",
+          "最大回撤",
+          "夏普比率",
+          "成交笔数",
+        ]}
+        rows={parts.map(({ name, data: r }) => [
+          name,
+          r.series[0].d,
+          r.series.at(-1)!.d,
+          pct(r.stats.gain),
+          pct(r.benchmark.gain),
+          pct(r.stats.annual),
+          pct(r.stats.dd),
+          fmt(r.stats.sharpe ?? undefined, 3),
+          r.orders.length,
+        ])}
+      />
+    </div>
   );
 }

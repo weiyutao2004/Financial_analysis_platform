@@ -100,15 +100,19 @@ def test_real_wasi(site, monkeypatch):
     assert r.status_code == 200, r.text
     uri = f"{ST}/{r.json()['id']}"
     first = poll(a, uri)
-    assert first["status"] == "validated", first["error"]
+    assert first["status"] == "complete", first["error"]
     assert m.get(uri).status_code == 404
     assert b.get(uri).status_code == 404
     assert a.post(ST + "?run=true", json=body).status_code == 429
     val = first["report"]["validation"]
-    assert "test" not in first["report"]
+    assert "train" in first["report"], first["report"].get("trainWarning")
+    train = first["report"]["train"]
+    assert train["series"][0]["d"] == D[0]
+    assert train["series"][-1]["d"] < D[75]
+    assert train["model"] == val["model"]
+    assert first["report"]["test"]["series"][0]["nav"] == body.get("capital", 100000)
     assert val["training"]["mature"] < D[75]
     assert val["series"][-1]["d"] < D[105]
-    assert a.post(uri + "/test", json={}).status_code == 200
     assert a.post(uri + "/test", json={}).status_code == 409
     last = poll(a, uri)
     assert last["status"] == "complete", last["error"]

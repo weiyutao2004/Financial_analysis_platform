@@ -40,6 +40,7 @@ import { tr } from "./i18n";
 import { Navigation } from "./Navigation";
 import { navigation, readRoute } from "./routes";
 import { AccountsDesk } from "./AccountsDesk";
+import { LocalStudio } from "./LocalStudio";
 import { Studio, Permissions, type PaperEntry, type Project } from "./Studio";
 import "./terminal.css";
 const replays = ["历史模拟", "分钟回放", "人机对战", "交易复盘"];
@@ -264,7 +265,8 @@ function App({
   const adminPage = current.prefix === "admin";
   const studio = active === "代码策略";
   const index = active === "账户总览";
-  const standalone = studio || index || active === "模型设置";
+  const standalone =
+    studio || active === "本地策略" || index || active === "模型设置";
   const etf = etfPages.includes(active);
   const paper = active === "ETF 模拟盘" || active === "ETF 回放";
   const live = active === "盘中模拟";
@@ -342,6 +344,14 @@ function App({
             />
           )}
           {active === "模型设置" && <ModelSettings go={go} />}
+          {active === "本地策略" && (
+            <LocalStudio
+              account={(id) => {
+                pickAccount({ id, page: "ETF 模拟盘" });
+                go("ETF 模拟盘");
+              }}
+            />
+          )}
           {history.includes("代码策略") && (
             <Activity mode={studio ? "visible" : "hidden"}>
               <Studio
@@ -475,6 +485,7 @@ function App({
                     "ETF 回放",
                     "账户总览",
                     "代码策略",
+                    "本地策略",
                     "模型设置",
                   ].includes(page) ||
                   page === "盘中模拟" ||

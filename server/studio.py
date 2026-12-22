@@ -50,6 +50,7 @@ ACTIVE = ("queued", "running", "locked", "testing")
 
 
 class Rights(Input):
+    local: bool = False
     python: bool = False
     observe: bool = False
     auto: bool = False
@@ -71,7 +72,7 @@ def rights(db, uid):
             select(accounts.users.c.role).where(accounts.users.c.uid == uid)
         )
         if role == "both" and not accounts.PUBLIC:
-            return Rights(python=True, observe=True, auto=True)
+            return Rights(local=True, python=True, observe=True, auto=True)
         if role in ("admin", "both"):
             return Rights(python=True)
     return Rights.model_validate(value or {})
@@ -337,28 +338,7 @@ def change(ident: int, op: str, request: Request):
     with mutations, store.engine.begin() as db:
         row = find(db, uid, ident)
         data = {}
-        if op == "test" and row.status == "validated":
-            require(db, uid, "python")
-            if db.scalar(
-                select(func.count())
-                .select_from(versions)
-                .where(versions.c.owner == uid, versions.c.status.in_(ACTIVE))
-            ):
-                raise HTTPException(409, "已有策略在运行")
-            count = sum(
-                1
-                for other in db.scalars(
-                    select(versions.c.plan).where(
-                        versions.c.owner == uid,
-                        versions.c.status.in_(("locked", "testing", "complete")),
-                    )
-                )
-                if other["symbol"] == row.plan["symbol"]
-                and other["testFrom"] <= row.plan["end"]
-                and other["end"] >= row.plan["testFrom"]
-            )
-            data.update(status="locked", report={**row.report, "overlap": count})
-        elif op == "cancel" and row.status in ACTIVE:
+        if op == "cancel" and row.status in ACTIVE:
             data.update(status="cancelled")
         else:
             raise HTTPException(409, "任务状态已改变")
@@ -411,15 +391,39 @@ def process():
     status = "failed"
     try:
         check()
-        result = runner.run(
-            runner.Plan.model_validate(row.plan),
-            row.calendar,
-            check,
-            report.get("validation"),
-        )
+        plan = runner.Plan.model_validate(row.plan)
+        # Legacy in-flight tests may already have a fitted model. New jobs run
+        # all segments with one fit, separate guests and separate cash ledgers.
+        if state != "testing":
+            report["validation"] = runner.run(plan, row.calendar, check)
         check()
-        report["test" if state == "testing" else "validation"] = result
-        status = "complete" if state == "testing" else "validated"
+        fitted = report["validation"]
+        report["test"] = runner.run(plan, row.calendar, check, fitted)
+        check()
+        try:
+            report["train"] = runner.run(
+                plan, row.calendar, check, fitted, in_sample=True
+            )
+        except (ValueError, ArithmeticError) as exc:
+            # Missing bars in training history may preclude a tradable NAV even
+            # when enough valid supervised samples exist for the fitted model.
+            report["trainWarning"] = str(exc)[:200]
+        check()
+        with store.engine.connect() as db:
+            report["overlap"] = sum(
+                1
+                for other in db.scalars(
+                    select(versions.c.plan).where(
+                        versions.c.owner == row.owner,
+                        versions.c.id != row.id,
+                        versions.c.status == "complete",
+                    )
+                )
+                if other["symbol"] == row.plan["symbol"]
+                and other["testFrom"] <= row.plan["end"]
+                and other["end"] >= row.plan["testFrom"]
+            )
+        status = "complete"
     except HTTPException as e:
         error = str(e.detail)
     except ValidationError:

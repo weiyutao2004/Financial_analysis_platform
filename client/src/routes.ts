@@ -50,6 +50,7 @@ const definitions = [
     ],
   ],
   ["research", "策略研究", "我的策略", [["studio", "代码策略", "Python 策略"]]],
+  ["research", "策略研究", "本地策略", [["local", "本地策略"]]],
   [
     "trade",
     "模拟交易",
