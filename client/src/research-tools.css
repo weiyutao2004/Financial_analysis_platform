@@ -1,0 +1,57 @@
+.kit-center code,
+.kit-center textarea {
+  overflow-wrap: anywhere;
+  font:
+    13px/1.65 ui-monospace,
+    monospace;
+  color: var(--teal);
+}
+.kit-center textarea {
+  width: 100%;
+  text-align: left;
+}
+.kit-center small,
+.kit-modes p {
+  color: var(--dim);
+  line-height: 1.7;
+}
+.kit-versions,
+.kit-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 12px 0;
+  align-items: center;
+}
+.kit-versions {
+  font-size: 14px;
+  gap: 22px;
+}
+.kit-versions strong {
+  font-size: 21px;
+}
+.kit-modes {
+  align-items: stretch;
+}
+.kit-modes section {
+  flex: 1 1 245px;
+  padding: 16px;
+  background: #f4f8fa;
+  border-radius: 8px;
+  border-left: 3px solid var(--teal);
+}
+.kit-modes section + section {
+  border-left-color: #497cc0;
+}
+.kit-modes p {
+  margin: 0.4em 0 0;
+}
+.kit-steps {
+  padding: 12px 12px 12px 32px;
+  background: #f4f8fa;
+  border-radius: 8px;
+  line-height: 2;
+}
+.kit-center .hc-row {
+  flex-wrap: wrap;
+}

@@ -1,9 +1,14 @@
-"""Research and simulation API clients. Copy this file and install httpx for use outside the app."""
+"""Read-only market client, scoped strategy management and Agent transport."""
 
-import os
+import json
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
+
+from hengchuan_core.snapshot import thaw
+
+from .config import require
 
 
 class ResearchClient:
@@ -21,7 +26,7 @@ class ResearchClient:
 
     @classmethod
     def from_env(cls):
-        return cls(os.environ["HENGCHUAN_URL"], os.environ["HENGCHUAN_TOKEN"])
+        return cls(*require("TOKEN"))
 
     def _get(self, path, **params):
         response = httpx.get(
@@ -33,6 +38,33 @@ class ResearchClient:
         )
         response.raise_for_status()
         return response.json()
+
+    def snapshot(
+        self, symbol, benchmark, *, versions=None, snapshot=None, ident=None, path=None
+    ):
+        if versions is None:
+            quotes = self.datasets()["quotes"]
+            versions = {s: quotes[s]["version"] for s in (symbol, benchmark)}
+        packet = self._get(
+            "snapshot",
+            symbol=symbol,
+            benchmark=benchmark,
+            version=versions[symbol],
+            benchmark_version=versions[benchmark],
+            snapshot=snapshot,
+            ident=ident,
+        )
+        thaw(packet)
+        if (
+            ident
+            and ident != packet["id"]
+            or versions != packet["data"]["versions"]
+            or snapshot != packet["data"]["snapshot"]
+        ):
+            raise ValueError("服务器返回的快照与请求不一致")
+        if path:
+            Path(path).write_text(json.dumps(packet, allow_nan=False), encoding="utf-8")
+        return packet
 
     def datasets(self):
         return self._get("datasets")
@@ -76,7 +108,7 @@ class _LocalClient(ResearchClient):
             self._url + path,
             headers={"Authorization": "Bearer " + self._token, "X-Bond-Desk": "1"},
             **({} if data is None else {"json": data}),
-            timeout=90,
+            timeout=260 if path.endswith("/verify") else 90,
             follow_redirects=False,
         )
         resp.raise_for_status()
@@ -86,7 +118,7 @@ class _LocalClient(ResearchClient):
 class StrategyClient(_LocalClient):
     @classmethod
     def from_env(cls):
-        return cls(os.environ["HENGCHUAN_URL"], os.environ["HENGCHUAN_STRATEGY_TOKEN"])
+        return cls(*require("STRATEGY_TOKEN"))
 
     def upload(self, manifest, report, *, request_id):
         if manifest["mode"] == "B" and "source" in manifest:
@@ -95,6 +127,14 @@ class StrategyClient(_LocalClient):
             "versions",
             {"manifest": manifest, "report": report, "request_id": request_id},
         )
+
+    def verify(self, ident):
+        from .verification import Comparison
+
+        return Comparison(self._call("versions/" + ident + "/verify", {}))
+
+    def verification(self, ident):
+        return self._call("versions/" + ident + "/verification")
 
     def versions(self):
         return self._call("versions")
@@ -141,12 +181,7 @@ class Agent(_LocalClient):
 
     @classmethod
     def from_env(cls):
-        return cls(
-            os.environ["HENGCHUAN_URL"],
-            os.environ["HENGCHUAN_AGENT_TOKEN"],
-            os.environ["HENGCHUAN_RUN"],
-            os.environ["HENGCHUAN_VERSION"],
-        )
+        return cls(*require("AGENT_TOKEN", "RUN", "VERSION"))
 
     def task(self):
         return self._call("runs/" + self.run + "/task")
@@ -172,8 +207,7 @@ class Agent(_LocalClient):
 
     def run_once(self, decide, *, code, model, parameters, outbox):
         """Persist the exact decision before POST. One private path per Agent."""
-        import json
-        from pathlib import Path
+        import os
 
         path = Path(outbox)
         files = {"code": code, "model": model, "parameters": parameters}
@@ -202,6 +236,56 @@ class Agent(_LocalClient):
         path.unlink()
         return result
 
+    def follow(self, result, *, outbox, interval=60, once=False):
+        """Run the same on_close for each assigned live date with a fresh guest."""
+        from hengchuan_core.engine import Spec, decision, local_config
+
+        from .runtime import adapter
+
+        p = result.plan
+        model = result.report["validation"]["model"]
+        meta = result.report["provenance"]
+
+        def decide(task):
+            if (
+                task["version"] != self.version
+                or task["code_sha256"] != fingerprint(p.source.encode())
+                or task["params_sha256"] != fingerprint(p.parameters)
+                or task["model_sha256"] != fingerprint(model)
+            ):
+                raise ValueError("本地文件与实测版本不同")
+            packet = ResearchClient.from_env().snapshot(
+                p.symbol,
+                p.benchmark,
+                versions=task["versions"],
+                snapshot=task["snapshot"],
+            )
+            panel = thaw(packet)
+            i = panel.days.index(task["day"])
+            with adapter(meta["runtime"])(lambda: None) as vm:
+                spec = Spec.model_validate(vm.ask(source=p.source))
+                if spec.model_dump(mode="json") != meta["spec"]:
+                    raise ValueError("策略声明已改变")
+                return decision(
+                    vm,
+                    panel,
+                    local_config(p, spec),
+                    i,
+                    model,
+                    task["portfolio"],
+                    params=p.parameters,
+                )
+
+        opts = {
+            "code": p.source.encode(),
+            "parameters": p.parameters,
+            "model": model,
+            "outbox": outbox,
+        }
+        if once:
+            return self.run_once(decide, **opts)
+        return self.serve(decide, interval=interval, **opts)
+
     def serve(self, decide, *, interval=60, **options):
         """Poll with bounded retries. Stop on invalid credentials or local changes."""
         import logging
@@ -224,3 +308,30 @@ class Agent(_LocalClient):
                     "HTTP %s, check the task or outbox", code
                 )
             time.sleep(max(5, interval))
+
+
+class Client:
+    """Lazy credentials. Offline backtests and research-only users need no write access."""
+
+    @classmethod
+    def from_env(cls):
+        return cls()
+
+    @property
+    def data(self):
+        return ResearchClient.from_env()
+
+    @property
+    def strategy(self):
+        return StrategyClient.from_env()
+
+    def upload(self, result, mode, *, request_id=None):
+        manifest, report = result.upload_data(mode)
+        return self.strategy.upload(
+            manifest, report, request_id=request_id or fingerprint([manifest, report])
+        )
+
+    def verify(self, version):
+        return self.strategy.verify(
+            version if isinstance(version, str) else version["id"]
+        )

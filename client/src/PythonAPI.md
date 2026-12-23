@@ -1,10 +1,10 @@
 # 衡川 Python 策略与研究数据 API
 
-适用版本 **v0.19.0** · 适合直接交给编程 AI
+适用版本 **v0.20.0** · 适合直接交给编程 AI
 
 ## 给生成策略的 AI
 
-先确认交付目标。若用户要求生成可粘贴到「策略研究 → 新建策略 → 代码」并在网页运行的程序，遵循第 1 至 5 节，只输出一个独立的 Python 源文件。若用户要求本地研究脚本，使用第 6 节。若还需上传本地回测或运行 Agent，请同时提供「策略研究 → 本地策略 → Python SDK 与示例」中的 LOCAL_SDK.md。两个环境的接口不能混用。本文仅列已实现能力。
+网页与官方 SDK 的策略文件使用第 1 至 5 节的同一接口。策略只实现顶层声明、可选 train(ctx) 及 on_close(ctx)。本地调用脚本另存为独立文件，负责读取 .env、下载快照和调用第 6 节的回测入口。上传报告、离线复现、冻结和 Agent 见「策略研究 → Python SDK」下载包中的 README.md。
 
 可直接复制这段要求给 AI：
 
@@ -15,8 +15,8 @@
 | 证券范围 | 页面设定的两只不同的境内债券 ETF，分别作为标的和基准 | 可逐只读取服务器已维护且有版本的 ETF |
 | 行情 | 调仓时最多 60 个交易日的受限日线字段 | 指定版本和日期的日线明细，含可选披露字段 |
 | 利率与跨市场 | 上一交易日及此前的快照曲线、声明的滞后因子 | 指定快照和日期的曲线 |
-| 因子 | 声明后按时点计算，当前目录有 39 项 | 可下载定义。只读令牌无法调用站内逐日因子计算 |
-| 训练和回测 | 平台交付训练矩阵及标签，平台执行回测 | 自行计算特征和回测，可装本地研究库。只读令牌无法提交平台任务 |
+| 因子 | 声明后按时点计算，当前目录有 39 项 | 可下载定义，官方 SDK 按相同规则逐日计算 |
+| 训练和回测 | 平台交付训练矩阵及标签，平台执行回测 | 同一引擎离线训练及回测，策略管理需独立授权 |
 | 账户 | 仅当前策略模拟组合的现金、权益、持仓 | 研究令牌不可读个人账户、策略、令牌或交易 |
 | 其他数据 | 两种接口均未开放 OANDA 分钟行情、任意外汇对、货币基金逐日收益、外汇期货合约或盲测记录 | 同左 |
 
@@ -41,7 +41,9 @@
 
 标签从 T+1 开盘买入，持有 H 个交易日，T+H+1 开盘卖出，计入区间分红和折算。return 是标的含息收益，excess 是标的减基准的含息收益，drawdown 是持有期回撤的最小值。三者均为小数，0.01 表示 1%。up 和 outperform 是是否上涨、是否跑赢基准的 0/1 标签。标签未扣模拟交易成本。训练样本的持有期可重叠。
 
-## 2. 网页接口速查
+## 2. 网页与 SDK 策略接口速查
+
+`ctx.params` 是传给 train 和 on_close 的 JSON 参数字典，默认为空。网页策略参数与本地 parameters 保持一致，例如 `ctx.params.get("weight", 0.7)`。
 
 | 成员或方法 | 时点 | 输入与返回 |
 |---|---|---|
@@ -208,17 +210,18 @@ train_n 191
 
 ## 6. 本地 Python 研究客户端
 
-从 [该版本的 hengchuan.py](https://github.com/weiyutao2004/Financial_analysis_platform/blob/8443ec18a1cbc3f78d99ee7185dad3ad98b589da/hengchuan.py) 下载单文件，放在脚本同目录或 Python 导入路径。用当前 IDE 的解释器运行 `python -m pip install httpx`。无需在本地启动整个服务。当前仓库按单文件分发，没有要求安装同名 PyPI 包。
+从「策略研究 → Python SDK」下载服务器匹配的 Kit，使用 CPython 3.12。Linux 或 WSL2 执行 `sh install.sh`，激活 .venv。复制 .env.example 为 .env，在「策略研究 → 令牌管理」申请 hc_。HENGCHUAN_URL 为 HTTPS 站点根地址，HENGCHUAN_TOKEN 为只读令牌。勿将凭证传给 AI。
 
-登录「策略研究 → API 文档 → 本地访问」生成只读研究令牌。在本机环境中设置 HENGCHUAN_URL 为服务根地址，不要拼入 /api/research/v1。HENGCHUAN_TOKEN 存放令牌。公网要求 HTTPS，本机环回可用 HTTP。令牌只显示一次，不要传给 AI、写入示例、截图或提交到仓库。
+`import hengchuan as hc` 后，可在本地驱动脚本调用 `hc.backtest(strategy, data, symbol=..., benchmark=..., train=(起,止), validation=(起,止), test=(起,止), parameters={}, runtime="wasi")`。strategy 是策略源文件路径，data 是 snapshot() 原样返回的数据包或其文件路径。区间均含首尾且连续。支持 capital、commission、minimum、slippage、spread_cost、participation 和 lot。返回对象提供 summary()、save(folder) 和 report 属性。完整脚本见 examples/run_backtest.py。上传使用独立 hcs_，本地信号需绑定的 hca_。
 
-### 6.1 客户端全部公开方法
+### 6.1 ResearchClient 数据方法
 
 | 方法 | 作用与返回 |
 |---|---|
 | ResearchClient(url, token) | 显式传入服务根地址和令牌，返回客户端 |
 | ResearchClient.from_env() | 从以上两个环境变量创建客户端 |
 | datasets() | 返回 catalog 产品目录、quotes 已入库版本及覆盖范围、snapshots 快照列表、extended 可选档案，以及 stamp、last、today、errors、notes 等状态 |
+| snapshot(symbol, benchmark, *, versions=None, snapshot=None, ident=None, path=None) | 下载并校验含预热日历、事件及曲线的数据包。固定历史输入需传原始版本字典、曲线快照和整包摘要，可选保存路径 |
 | factors() | 返回因子定义列表。字段有 id、name、group、unit、window、delay、adjustable、description |
 | bars(code, version, start=None, end=None) | 返回 code、version、publication、rows 日线列表和 gaps 缺日列表 |
 | curves(snapshot, start=None, end=None) | 返回 asof 和 rows。rows 为日期到曲线字段字典的映射 |

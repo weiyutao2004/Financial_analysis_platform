@@ -74,6 +74,8 @@ type Props = {
 };
 type Plan = typeof costs & {
   project?: string;
+  parameters?: Record<string, unknown>;
+  packet?: string | null;
   source: string;
   name: string;
   symbol: string;
@@ -383,6 +385,7 @@ function Editor({
   }
   function patch(v: Partial<Plan>) {
     const p = { ...latest.current, ...v };
+    if (v.versions || v.snapshot !== undefined) p.packet = null;
     latest.current = p;
     edit(p);
     mark(true);
@@ -551,6 +554,7 @@ function Editor({
     Object.keys(plan).some(
       (k) =>
         k !== "project" &&
+        (k !== "packet" || !!plan.packet) &&
         JSON.stringify(plan[k as keyof Plan]) !==
           JSON.stringify(snap[k as keyof Plan]),
     );
@@ -989,6 +993,7 @@ function Editor({
                 .map(([k, v]) => k + " v" + v)
                 .join(" · ")}
             </p>
+            <Parameters plan={plan} apply={patch} />
             <details className="explain">
               <summary>交易成本与仓位</summary>
               <Numbers values={costsOf(plan)} labels={costNames} edit={patch} />
@@ -1006,6 +1011,51 @@ function Editor({
     </>
   );
 }
+function Parameters({
+  plan,
+  apply,
+}: {
+  plan: Plan;
+  apply: (v: Partial<Plan>) => void;
+}) {
+  const [text, write] = useState(
+      JSON.stringify(plan.parameters ?? {}, null, 2),
+    ),
+    [error, warn] = useState(false);
+  return (
+    <details className="explain">
+      <summary>策略参数 · ctx.params</summary>
+      <textarea
+        translate="no"
+        aria-label="ctx.params"
+        style={{ width: "100%", fontFamily: "monospace" }}
+        rows={5}
+        value={text}
+        onChange={(e) => {
+          const t = e.target.value;
+          write(t);
+          try {
+            const parameters = JSON.parse(t);
+            if (
+              !parameters ||
+              typeof parameters !== "object" ||
+              Array.isArray(parameters)
+            )
+              throw Error();
+            apply({ parameters });
+            warn(false);
+          } catch {
+            warn(true);
+          }
+        }}
+      />
+      {error && (
+        <p className="warning">请输入 JSON 对象。当前仍使用上次有效参数。</p>
+      )}
+    </details>
+  );
+}
+
 function costsOf(plan: typeof costs) {
   return Object.fromEntries(
     Object.keys(costs).map((k) => [k, plan[k as keyof typeof costs]]),

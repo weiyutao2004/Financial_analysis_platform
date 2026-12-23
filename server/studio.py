@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field, StringConstraints, ValidationError
 from sqlalchemy import JSON, Column, Integer, String, Table, func, select, update
 
-from . import accounts, store
+from . import accounts, research_packets, store
 from . import research_api as research
 from . import strategy_runner as runner
 from .analytics import Input
@@ -318,12 +318,14 @@ def save(body: runner.Plan, request: Request, run: bool = False):
     with mutations, store.engine.begin() as db:
         if run:
             quota(db, uid)
+        packet = research_packets.freeze(body.versions, body.snapshot, p)
+        research_packets.archive(db, packet)
         ident = db.execute(
             versions.insert().values(
                 owner=uid,
                 created=accounts.now(),
                 status="queued" if run else "saved",
-                plan=body.model_dump(mode="json"),
+                plan={**body.model_dump(mode="json"), "packet": packet["id"]},
                 calendar=p.days,
                 report={},
                 error="",
@@ -392,23 +394,13 @@ def process():
     try:
         check()
         plan = runner.Plan.model_validate(row.plan)
-        # Legacy in-flight tests may already have a fitted model. New jobs run
-        # all segments with one fit, separate guests and separate cash ledgers.
-        if state != "testing":
-            report["validation"] = runner.run(plan, row.calendar, check)
-        check()
-        fitted = report["validation"]
-        report["test"] = runner.run(plan, row.calendar, check, fitted)
-        check()
-        try:
-            report["train"] = runner.run(
-                plan, row.calendar, check, fitted, in_sample=True
-            )
-        except (ValueError, ArithmeticError) as exc:
-            # Missing bars in training history may preclude a tradable NAV even
-            # when enough valid supervised samples exist for the fitted model.
-            report["trainWarning"] = str(exc)[:200]
-        check()
+        report = runner.research(
+            plan,
+            research.load_panel(plan, row.calendar),
+            runner.Sandbox,
+            check,
+            fitted=report.get("validation") if state == "testing" else None,
+        )
         with store.engine.connect() as db:
             report["overlap"] = sum(
                 1

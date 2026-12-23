@@ -1,14 +1,13 @@
 """Explanatory models only. No fitted full-sample value enters order generation."""
 
 import math
-from datetime import date
 from typing import Literal
 
 import numpy as np
 from pydantic import Field
 from scipy.stats import rankdata
 
-from .analytics import Input
+from hengchuan_core.contracts import Factor, Selection
 
 FACTORS = {
     "G1": ("cn", 1),
@@ -23,16 +22,6 @@ FACTORS = {
     "AAA-G": ("AAA", 3),
     "AA-G": ("AA", 3),
 }
-Factor = Literal[
-    "G1", "G3", "G5", "G10", "G30", "C1", "C10", "Slope", "AAA", "AAA-G", "AA-G"
-]
-
-
-class Selection(Input):
-    versions: dict[str, int] = Field(min_length=1, max_length=8)
-    snapshot: int | None = Field(None, ge=1, le=2147483647)
-    start: date | None = None
-    end: date | None = None
 
 
 class Study(Selection):

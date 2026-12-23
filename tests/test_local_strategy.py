@@ -69,13 +69,21 @@ def test_sdk_download(site):
     response = a.get(ROOT + "/sdk.zip")
     assert response.is_success
     with ZipFile(BytesIO(response.content)) as kit:
-        assert set(kit.namelist()) == {
-            "LOCAL_SDK.md",
-            "hengchuan.py",
-            "examples/hosted.py",
-            "examples/local_agent.py",
-            "examples/local_upload.py",
-        }
+        assert {
+            "README.md",
+            "docs/PythonAPI.md",
+            "VERSION.json",
+            "bootstrap.py",
+            ".env.example",
+            "requirements.lock",
+        } <= set(kit.namelist())
+        wheels = [k for k in kit.namelist() if k.endswith(".whl")]
+        assert len(wheels) == 2
+        for key in wheels:
+            with ZipFile(BytesIO(kit.read(key))) as wheel:
+                for filename in wheel.namelist():
+                    if filename.endswith(".py"):
+                        compile(wheel.read(filename), filename, "exec")
         for name in kit.namelist():
             if name.endswith(".py"):
                 compile(kit.read(name), name, "exec")

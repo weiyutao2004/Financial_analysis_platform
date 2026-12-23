@@ -22,7 +22,11 @@ from sqlalchemy import (
     update,
 )
 
-from . import accounts, etf, store, studio
+from hengchuan_core import ENGINE_VERSION, REPORT_VERSION, SDK_VERSION, STRATEGY_API
+from hengchuan_core.parity import PARTS, Replay, compare
+from hengchuan_core.snapshot import thaw
+
+from . import accounts, etf, research_packets, store, studio
 from . import strategy_runner as runner
 from .analytics import Input
 from .etf_research import Selection
@@ -71,6 +75,15 @@ reports = Table(
     Column("version", String, primary_key=True),
     Column("owner", String, index=True, nullable=False),
     Column("original", JSON, nullable=False),
+)
+checks = Table(
+    "local_engine_checks",
+    store.schema,
+    Column("version", String, primary_key=True),
+    Column("owner", String, index=True, nullable=False),
+    Column("checked", String, nullable=False),
+    Column("result", JSON, nullable=False),
+    Column("report", JSON, nullable=False),
 )
 requests = Table(
     "local_strategy_requests",
@@ -133,8 +146,15 @@ def token_auth(request):
                 else "deploy"
             )
         )
+        if key.endswith("/verify") and request.method == "POST":
+            if "read" not in t.scopes:
+                return 403, "复核需读取与上传权限"
+            needed = "upload"
         if needed not in t.scopes:
             return 403, "缺少策略令牌权限"
+    from .token_center import touch
+
+    touch(t.owner, t.digest)
     request.state.user = t.owner
     request.state.model_scope = t.owner
     request.state.server_ai = False
@@ -225,6 +245,7 @@ class Costs(Input):
 
 
 class Manifest(Selection):
+    packet: Hash | None = None
     project: str = Field(min_length=1, max_length=80)
     mode: Literal["A", "B"]
     symbol: str
@@ -278,9 +299,55 @@ class Upload(Input):
 
     @model_validator(mode="after")
     def check(self):
-        r = self.report
         p = self.manifest
         runner.check_json(self.model_dump(mode="json"))
+        if p.packet:
+            try:
+                official_plan(p, self.report)
+                if p.mode == "B" and (
+                    set(self.report) - {*PARTS, "trace", "provenance", "trainWarning"}
+                    or set(p.model) != {"format", "sha256"}
+                ):
+                    raise ValueError("B 模式仅接受标准报告和模型摘要")
+                for name in PARTS:
+                    if name == "train" and name not in self.report:
+                        if not self.report.get("trainWarning"):
+                            raise ValueError("缺少训练报告")
+                        continue
+                    section = self.report[name]
+                    self.section(section, p)
+                    if p.mode == "A" and (
+                        "model" not in section
+                        or runner.digest(section["model"])
+                        != self.report["provenance"]["model"]
+                    ):
+                        raise ValueError("分段报告模型与上传模型不一致")
+                    if p.mode == "B" and ("model" in section or "logs" in section):
+                        raise ValueError("B 模式不能包含模型或日志")
+                    rows = self.report["trace"][name]
+                    if not isinstance(rows, list) or [row["d"] for row in rows] != [
+                        row["d"] for row in section["series"]
+                    ]:
+                        raise ValueError("逐日因子与净值日期不匹配")
+                    spec = self.report["provenance"]["spec"]
+                    if section.get("spec") != spec or any(
+                        not isinstance(row.get("x"), list)
+                        or len(row["x"]) != len(spec["features"])
+                        or any(
+                            x is not None and type(x) not in (int, float)
+                            for x in row["x"]
+                        )
+                        for row in rows
+                    ):
+                        raise ValueError("逐日因子与策略声明不匹配")
+            except (TypeError, KeyError, AttributeError, IndexError) as exc:
+                raise ValueError("无效的官方 SDK 报告") from exc
+        else:
+            self.section(self.report, p)
+        return self
+
+    @staticmethod
+    def section(r, p):
         if (
             not isinstance(r.get("stats"), dict)
             or not r["stats"]
@@ -322,7 +389,6 @@ class Upload(Input):
                         raise ValueError("缺少目标权重")
                     runner.target(v["target"], p.versions)
                 prev = d
-        return self
 
 
 def owned(db, uid, ident):
@@ -358,7 +424,11 @@ def upload(body: Upload, request: Request):
     m = body.manifest
 
     def write():
-        etf.inputs(m)
+        if m.packet:
+            packet = research_packets.resolve(m, m.packet)
+            research_packets.archive(db, packet)
+        else:
+            etf.inputs(m)
         if (
             db.scalar(
                 select(func.count())
@@ -420,7 +490,13 @@ def listing(request: Request):
         return [
             dict(t)
             for t in db.execute(
-                select(*cols, projects.c.name)
+                select(
+                    *cols,
+                    projects.c.name,
+                    checks.c.result["match"].as_boolean().label("matched"),
+                    checks.c.result["scope"].as_string().label("scope"),
+                )
+                .outerjoin(checks, checks.c.version == versions.c.id)
                 .join(projects, projects.c.id == versions.c.project)
                 .where(versions.c.owner == uid, projects.c.owner == uid)
                 .order_by(versions.c.created.desc(), versions.c.number.desc())
@@ -435,6 +511,11 @@ def detail(ident: str, request: Request):
         row = owned(db, uid, ident)
         return {
             **row._mapping,
+            "verification": db.scalar(
+                select(checks.c.result).where(
+                    checks.c.owner == uid, checks.c.version == ident
+                )
+            ),
             "report": db.scalar(
                 select(reports.c.original).where(
                     reports.c.owner == uid, reports.c.version == ident
@@ -495,23 +576,151 @@ def freeze(ident: str, body: Confirmation, request: Request):
 
 @router.get("/sdk.zip")
 def sdk():
-    from io import BytesIO
-    from zipfile import ZIP_DEFLATED, ZipFile
+    from .sdk import SDK_VERSION, download
 
-    from fastapi.responses import Response
+    return download(SDK_VERSION)
 
-    buf = BytesIO()
-    with ZipFile(buf, "w", ZIP_DEFLATED) as z:
-        for name in (
-            "hengchuan.py",
-            "LOCAL_SDK.md",
-            "examples/local_upload.py",
-            "examples/local_agent.py",
-            "examples/hosted.py",
-        ):
-            z.write(store.root / name, name)
-    return Response(
-        buf.getvalue(),
-        media_type="application/zip",
-        headers={"Content-Disposition": "attachment; filename=hengchuan-sdk.zip"},
+
+def official_plan(m, original):
+    meta = original["provenance"]
+    if (meta["sdk"], meta["engine"], meta["report"], meta["api"]) != (
+        SDK_VERSION,
+        ENGINE_VERSION,
+        REPORT_VERSION,
+        STRATEGY_API,
+    ):
+        raise ValueError("SDK 或引擎版本不匹配，请用原 Kit 离线复现")
+    if m.mode == "A" and meta["runtime"] != "wasi":
+        raise ValueError("托管版本须以 WASI 回测")
+    raw = meta["plan"]
+    if "source" in raw or "model" in raw:
+        raise ValueError("运行参数包含禁止的字段")
+    cfg = runner.Plan.model_validate(
+        {
+            **raw,
+            "name": m.project[:60],
+            "source": m.source or "# private",
+            "packet": m.packet,
+        }
     )
+    spec = runner.Spec.model_validate(meta["spec"])
+    runner.configuration(cfg, spec)
+    model_hash = (
+        runner.digest(m.model if spec.train else None)
+        if m.mode == "A"
+        else m.model["sha256"]
+    )
+    if (
+        meta["name"] != m.project
+        or cfg.trainFrom != m.start
+        or cfg.end != m.end
+        or cfg.capital != m.capital
+        or cfg.symbol != m.symbol
+        or cfg.benchmark != m.benchmark
+        or cfg.snapshot != m.snapshot
+        or cfg.versions != m.versions
+        or spec.every != m.every
+        or meta["snapshot"] != m.packet
+        or meta["code"] != m.code_sha256
+        or meta["parameters"] != runner.digest(m.parameters)
+        or meta["parameters"] != runner.digest(cfg.parameters)
+        or (m.mode == "A" and not spec.train and m.model != {})
+        or meta["model"] != model_hash
+        or m.costs.model_dump() != cfg.model_dump(include=set(Costs.model_fields))
+    ):
+        raise ValueError("运行清单与版本配置不匹配")
+    return cfg
+
+
+@router.post("/versions/{ident}/verify")
+def verify(ident: str, request: Request):
+    """Independent run, or ledger-only reconciliation. Original reports are immutable."""
+    uid = request.state.user
+    if not _preflight.acquire(blocking=False):
+        raise HTTPException(429, "有复核任务进行中，请稍后重试")
+    try:
+        with store.engine.connect() as db:
+            v = owned(db, uid, ident)
+            m = Manifest.model_validate(v.manifest)
+            hosted = m.mode == "A"
+            flags = ("local", "python") if hosted else ("local",)
+            rights = studio.require(db, uid, *flags)
+            if not m.packet:
+                raise HTTPException(409, "请使用官方 Kit 生成含快照的版本")
+            old = db.scalar(
+                select(checks.c.result).where(
+                    checks.c.version == ident, checks.c.owner == uid
+                )
+            )
+            if old is not None:
+                return old
+            if (
+                db.scalar(
+                    select(func.count())
+                    .select_from(checks)
+                    .where(
+                        checks.c.owner == uid, checks.c.checked >= accounts.now()[:10]
+                    )
+                )
+                >= rights.daily
+            ):
+                raise HTTPException(429, "今日复核额度已用完")
+            original = db.scalar(
+                select(reports.c.original).where(
+                    reports.c.version == ident, reports.c.owner == uid
+                )
+            )
+
+        def check():
+            with store.engine.connect() as db:
+                studio.require(db, uid, *flags)
+
+        plan = official_plan(m, original)
+        p = thaw(research_packets.resolve(m, m.packet))
+        factory = runner.Sandbox if hosted else lambda _: Replay(original)
+        cloud = runner.research(
+            plan, p, factory, check, runtime="wasi" if hosted else "replay"
+        )
+        result = compare(original, cloud, scope="full" if hosted else "ledger")
+        with store.engine.begin() as db:
+            studio.require(db, uid, *flags)
+            db.execute(
+                checks.insert().values(
+                    version=ident,
+                    owner=uid,
+                    checked=accounts.now(),
+                    report=cloud,
+                    result=result,
+                )
+            )
+        return result
+    except (
+        ValueError,
+        KeyError,
+        ArithmeticError,
+        OSError,
+        TypeError,
+        RecursionError,
+    ) as exc:
+        raise HTTPException(
+            422, "独立复核失败，请核对策略、模型、数据与引擎版本"
+        ) from exc
+    finally:
+        _preflight.release()
+
+
+@router.get("/versions/{ident}/verification")
+def verification(ident: str, request: Request):
+    with store.engine.connect() as db:
+        row = (
+            db.execute(
+                select(checks).where(
+                    checks.c.owner == request.state.user, checks.c.version == ident
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if not row:
+            raise HTTPException(404, "未找到复核记录")
+        return dict(row)

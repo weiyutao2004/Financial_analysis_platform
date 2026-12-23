@@ -1,15 +1,17 @@
-"""Shared decision function for the two SDK examples. No third-party imports."""
+"""Confirm the reviewed digest explicitly. Creates an observation-only deployment."""
 
-EVERY = 1
-FEATURES = [("momentum", 5, 0)]
+import argparse
 
+import hengchuan as hc
 
-def score(symbol, prices, parameters, model):
-    if len(prices) < 6 or None in prices:
-        return None
-    momentum = prices[-1] / prices[-6] - 1
-    return {symbol: parameters["allocation"]} if momentum > model["threshold"] else {}
-
-
-def on_close(ctx):
-    return score(ctx.symbol, ctx.history(ctx.symbol, 6, "total"), ctx.params, ctx.model)
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("version_id")
+    parser.add_argument("reviewed_digest")
+    args = parser.parse_args()
+    client = hc.StrategyClient.from_env()
+    v = client.version(args.version_id)
+    if v["digest"] != args.reviewed_digest:
+        raise ValueError("Review the version first")
+    client.freeze(v)
+    print(client.deploy(v["id"], request_id="observe-" + v["id"], action="observe"))

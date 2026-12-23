@@ -18,10 +18,13 @@ from sqlalchemy import (
     select,
 )
 
-from . import accounts, etf, store
+from hengchuan_core.snapshot import thaw
+
+from . import accounts, etf, research_packets, store
 from . import etf_features as ft
 from .analytics import Input
 from .etf_features import Dataset
+from .etf_research import Selection
 
 PREFIX = "/api/research/v1"
 router = APIRouter(prefix=PREFIX)
@@ -35,7 +38,7 @@ tokens = Table(
     Column("token_hash", String, unique=True, nullable=False),
     Column("expires", Integer, nullable=False),
 )
-READ = {"datasets", "factors", "bars", "curves", "openapi.json", "archive"}
+READ = {"snapshot", "datasets", "factors", "bars", "curves", "openapi.json", "archive"}
 
 
 def read_auth(request):
@@ -59,6 +62,9 @@ def read_auth(request):
         )
     if not uid:
         return 401, "令牌无效或过期"
+    from .token_center import touch
+
+    touch(uid, hashlib.sha256(header[7:].encode()).hexdigest())
     request.state.user = uid
     request.state.model_scope = uid
     request.state.server_ai = False
@@ -139,6 +145,26 @@ def datasets():
             )
         }
     return {**etf.index(), "snapshots": store.versions(), "extended": extended}
+
+
+@router.get("/snapshot", summary="固定交易日历、复权行情、事件与预热数据")
+def snapshot(
+    symbol: str = Query(pattern=r"^[15][0-9]{5}$"),
+    benchmark: str = Query(pattern=r"^[15][0-9]{5}$"),
+    version: int = Query(ge=1, le=2147483647),
+    benchmark_version: int = Query(ge=1, le=2147483647),
+    snapshot: int | None = Query(None, ge=1, le=2147483647),
+    ident: str | None = Query(None, pattern=r"^[a-f0-9]{64}$"),
+):
+    if symbol == benchmark:
+        raise HTTPException(422, "请选择不同的标的与基准")
+    cfg = Selection(
+        versions={symbol: version, benchmark: benchmark_version}, snapshot=snapshot
+    )
+    try:
+        return research_packets.resolve(cfg, ident)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.get("/factors", summary="因子定义、单位、回看窗口和最低滞后交易日")
@@ -246,6 +272,8 @@ def docs():
 
 def load_panel(cfg, calendar=None):
     try:
+        if getattr(cfg, "packet", None):
+            return thaw(research_packets.resolve(cfg, cfg.packet, calendar))
         return ft.panel(cfg, calendar)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc

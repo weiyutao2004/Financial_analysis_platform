@@ -171,7 +171,7 @@ export function Navigation({
             </button>
             {open === "account" && (
               <div className="navpop profilemenu">
-                <small translate="no">{user.login}　·　v0.19.0</small>
+                <small translate="no">{user.login}　·　v0.20.0</small>
                 {!admin && (
                   <button
                     onClick={() => {

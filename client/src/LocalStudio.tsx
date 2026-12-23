@@ -1,9 +1,9 @@
 import { useRef, useState } from "react";
-import { ChevronLeft, Download, KeyRound } from "lucide-react";
-import { api, fmt, Panel, Tabs, Metrics, workspace } from "./common";
+import { ChevronLeft, KeyRound, Download } from "lucide-react";
+import { api, fmt, Panel, Tabs, Metrics } from "./common";
 import { Grid, useGet, pct, Timeline } from "./EtfShared";
 import { saveJson, Trades, type Order } from "./ResearchLab";
-import { Dialog } from "./Dialog";
+import { Modes } from "./ResearchTools";
 import { eventLabels } from "./EtfPaper";
 import type { Access, PaperSummary } from "./Studio";
 import { tr } from "./i18n";
@@ -14,6 +14,8 @@ const id = () =>
     v.toString(16).padStart(8, "0"),
   ).join("");
 type Summary = {
+  matched?: boolean | null;
+  scope?: string;
   id: string;
   name: string;
   number: number;
@@ -36,12 +38,35 @@ type Mark = {
   orders?: Order[];
 };
 type Signal = { d: string; target: Record<string, number> | null };
+type Diff = {
+  match: boolean;
+  scope: string;
+  days: number;
+  first: string | null;
+  differences: {
+    day: string;
+    segment: string;
+    group: string;
+    field: string;
+    local: unknown;
+    cloud: unknown;
+  }[];
+};
+type Segment = {
+  series: Mark[];
+  signals: Signal[];
+  orders: Order[];
+  stats: Record<string, unknown>;
+  spec?: { features: [string, number, number][] };
+};
 type Version = {
+  verification?: Diff;
   id: string;
   number: number;
   digest: string;
   frozen?: string;
   manifest: {
+    packet?: string;
     project: string;
     mode: "A" | "B";
     capital: number;
@@ -52,11 +77,21 @@ type Version = {
     every: number;
     end: string;
   };
-  report: {
-    series: Mark[];
-    signals: Signal[];
-    orders: Order[];
-    stats: Record<string, unknown>;
+  report: Segment & {
+    train?: Segment;
+    validation?: Segment;
+    test?: Segment;
+    trace?: Record<
+      string,
+      {
+        d: string;
+        x: (number | null)[];
+        decision: boolean;
+        fees: number;
+        impact: number;
+      }[]
+    >;
+    provenance?: Record<string, unknown>;
   };
 };
 type Run = {
@@ -76,13 +111,6 @@ type Result = Run & {
     target: Signal["target"];
     state: string;
   }[];
-};
-type Token = {
-  id: string;
-  label: string;
-  expires: number;
-  scopes: string[];
-  run?: string;
 };
 const modeName = { A: "A · 云端托管", B: "B · 本地执行" };
 const states: Record<string, string> = {
@@ -138,17 +166,31 @@ function Daily({ points }: { points: Mark[] }) {
 }
 function Backtest({ version: v }: { version: Version }) {
   const [view, select] = useState("调仓信号");
-  const r = v.report,
+  const [part, pick] = useState("样本外");
+  const segment =
+    part === "训练" ? "train" : part === "验证" ? "validation" : "test";
+  const r = v.manifest.packet ? v.report[segment]! : v.report,
     last = r.series.at(-1)!;
+  const trace = v.manifest.packet ? v.report.trace?.[segment] : undefined;
   const value = (k: string) =>
     typeof r.stats[k] === "number" ? (r.stats[k] as number) : undefined;
   return (
     <>
       <div className="hc-row">
-        <small>用户上传 · 使用本地成交假设</small>
+        {v.manifest.packet ? (
+          <Tabs
+            options={
+              v.report.train ? ["训练", "验证", "样本外"] : ["验证", "样本外"]
+            }
+            value={part}
+            onChange={pick}
+          />
+        ) : (
+          <small>用户上传 · 使用本地成交假设</small>
+        )}
         <button
           className="hc-end"
-          onClick={() => saveJson("backtest-" + v.id, r)}
+          onClick={() => saveJson("backtest-" + v.id, v.report)}
         >
           原始报告
         </button>
@@ -164,16 +206,44 @@ function Backtest({ version: v }: { version: Version }) {
       />
       <Curve series={r.series} base={v.manifest.capital} />
       <Tabs
-        options={["调仓信号", "成交明细", "每日净值", "绩效指标", "完整报告"]}
+        options={[
+          "调仓信号",
+          ...(trace ? ["逐日因子"] : []),
+          "成交明细",
+          "每日净值",
+          "绩效指标",
+          "完整报告",
+        ]}
         value={view}
         onChange={select}
       />
-      {view === "完整报告" ? (
+      {view === "逐日因子" && trace ? (
+        <Grid
+          headers={[
+            "日期",
+            "调仓日",
+            ...(r.spec?.features ?? []).map(
+              ([key, w, l], i) =>
+                "x[" + i + "] " + key + " (" + w + ", " + l + ")",
+            ),
+          ]}
+          rows={trace.map((t) => [
+            t.d,
+            t.decision ? "✓" : "—",
+            ...t.x.map((x) => (x == null ? "—" : String(x))),
+          ])}
+        />
+      ) : view === "完整报告" ? (
         <Raw value={r} />
       ) : view === "绩效指标" ? (
         <Raw value={r.stats} />
       ) : view === "每日净值" ? (
-        <Daily points={r.series} />
+        <Daily
+          points={r.series.map((row, i) => ({
+            ...row,
+            ...trace?.[i],
+          }))}
+        />
       ) : view === "成交明细" ? (
         <Trades rows={r.orders} />
       ) : (
@@ -183,116 +253,6 @@ function Backtest({ version: v }: { version: Version }) {
         />
       )}
     </>
-  );
-}
-async function downloadKit() {
-  const resp = await fetch("/api/" + root + "sdk.zip", {
-    headers: { "X-Workspace": workspace },
-  });
-  if (!resp.ok) throw Error(tr("下载失败"));
-  const el = document.createElement("a");
-  el.href = URL.createObjectURL(await resp.blob());
-  el.download = "hengchuan-sdk.zip";
-  el.click();
-  setTimeout(() => URL.revokeObjectURL(el.href), 3000);
-}
-function Credentials({ run, close }: { run: string; close: () => void }) {
-  const [label, set] = useState(run ? "Agent" : "IDE"),
-    [secret, reveal] = useState(""),
-    [rev, tick] = useState(0),
-    [error, warn] = useState(""),
-    [busy, wait] = useState(false);
-  const [scopes, allow] = useState(["read", "upload"]);
-  const keys = useGet<Token[]>(root + "tokens", rev);
-  async function issue(remove?: string) {
-    wait(true);
-    warn("");
-    reveal("");
-    try {
-      if (remove) await api(root + "tokens/" + remove, {}, "DELETE");
-      else
-        reveal(
-          (
-            await api<{ token: string }>(
-              root + "tokens",
-              run ? { run, label } : { scopes, label },
-            )
-          ).token,
-        );
-      tick((n) => n + 1);
-    } catch (e) {
-      warn((e as Error).message);
-    } finally {
-      wait(false);
-    }
-  }
-  return (
-    <Dialog title={run ? "Agent 令牌" : "策略令牌"} close={close} wide>
-      <div className="stack">
-        {run ? (
-          <small>仅限本次实测 · {run}</small>
-        ) : (
-          <div className="tools">
-            {["read", "upload", "freeze", "deploy"].map((s, i) => (
-              <label key={s} className="et-check">
-                <input
-                  type="checkbox"
-                  checked={scopes.includes(s)}
-                  onChange={(e) =>
-                    allow(
-                      e.target.checked
-                        ? [...scopes, s]
-                        : scopes.filter((k) => k !== s),
-                    )
-                  }
-                />
-                {["读取", "上传", "冻结", "管理实测"][i]}
-              </label>
-            ))}
-          </div>
-        )}
-        <div className="tools">
-          <input
-            aria-label="令牌名称"
-            value={label}
-            maxLength={60}
-            onChange={(e) => set(e.target.value)}
-          />
-          <button
-            className="primary"
-            disabled={busy || !label || (!run && !scopes.length)}
-            onClick={() => issue()}
-          >
-            生成令牌 · 30 天
-          </button>
-        </div>
-        {secret && (
-          <>
-            <small>仅显示一次，请保存到本地环境变量。</small>
-            <input
-              aria-label="令牌"
-              readOnly
-              value={secret}
-              onFocus={(e) => e.currentTarget.select()}
-            />
-          </>
-        )}
-        {(error || keys.error) && (
-          <p className="warning">{error || keys.error}</p>
-        )}
-        <Grid
-          headers={["名称", "范围", "到期日", ""]}
-          rows={(keys.value ?? []).map((k) => [
-            k.label,
-            k.run ? "Agent · " + k.run.slice(0, 8) : k.scopes.join(", "),
-            new Date(k.expires * 1000).toLocaleDateString(),
-            <button disabled={busy} onClick={() => issue(k.id)}>
-              撤销
-            </button>,
-          ])}
-        />
-      </div>
-    </Dialog>
   );
 }
 type Submit = (
@@ -511,11 +471,18 @@ function Cloud({ r }: { r: Result }) {
     </>
   );
 }
-export function LocalStudio({ account }: { account: (id: number) => void }) {
+export function LocalStudio({
+  account,
+  token,
+  go,
+}: {
+  account: (id: number) => void;
+  token: (run: string) => void;
+  go: (s: string) => void;
+}) {
   const [rev, refresh] = useState(0),
     [selected, open] = useState(""),
     [tab, view] = useState("回测报告"),
-    [key, token] = useState<string>(),
     [busy, wait] = useState(false),
     [error, warn] = useState("");
   const requests = useRef(new Map<string, string>());
@@ -596,10 +563,10 @@ export function LocalStudio({ account }: { account: (id: number) => void }) {
           刷新
         </button>
         <button onClick={() => token("")}>
-          <KeyRound size={15} /> 策略令牌
+          <KeyRound size={15} /> 令牌管理
         </button>
-        <button onClick={() => downloadKit().catch((e) => warn(e.message))}>
-          <Download size={15} /> Python SDK 与示例
+        <button onClick={() => go("Python SDK")}>
+          <Download size={15} /> Python SDK
         </button>
       </div>
       {issue && <p className="warning">{issue}</p>}
@@ -611,6 +578,7 @@ export function LocalStudio({ account }: { account: (id: number) => void }) {
       )}
       {!selected ? (
         <Panel title="策略项目">
+          <Modes />
           {projects.length ? (
             <Grid
               headers={[
@@ -619,6 +587,7 @@ export function LocalStudio({ account }: { account: (id: number) => void }) {
                 "最新版本",
                 "标的 / 基准",
                 "回测区间",
+                "一致性",
                 "状态",
                 "",
               ]}
@@ -634,6 +603,15 @@ export function LocalStudio({ account }: { account: (id: number) => void }) {
                 "V" + row.number,
                 row.symbol + " / " + row.benchmark,
                 row.start + " — " + row.end,
+                tr(
+                  row.matched == null
+                    ? "未验证"
+                    : row.matched
+                      ? row.scope === "full"
+                        ? "完整通过"
+                        : "账本通过"
+                      : "存在差异",
+                ),
                 row.frozen ? "已冻结" : "待确认",
                 <button onClick={() => select(row.id)}>查看报告</button>,
               ])}
@@ -683,12 +661,20 @@ export function LocalStudio({ account }: { account: (id: number) => void }) {
           >
             <div className="stack">
               <Tabs
-                options={["回测报告", "版本详情", "模拟实测"]}
+                options={["回测报告", "一致性验证", "版本详情", "模拟实测"]}
                 value={tab}
                 onChange={view}
               />
               {tab === "回测报告" ? (
-                <Backtest version={v} />
+                <Backtest key={v.id} version={v} />
+              ) : tab === "一致性验证" ? (
+                <Verification
+                  v={v}
+                  disabled={busy || !canWrite || needsRuntime}
+                  submit={() =>
+                    submit("verify", "versions/" + v.id + "/verify", {})
+                  }
+                />
               ) : tab === "版本详情" ? (
                 <>
                   <small translate="no">HENGCHUAN_VERSION={v.id}</small>
@@ -709,9 +695,93 @@ export function LocalStudio({ account }: { account: (id: number) => void }) {
           </Panel>
         )
       )}
-      {key !== undefined && (
-        <Credentials run={key} close={() => token(undefined)} />
+    </div>
+  );
+}
+
+function Verification({
+  v,
+  submit,
+  disabled,
+}: {
+  v: Version;
+  submit: () => void;
+  disabled: boolean;
+}) {
+  const [error, warn] = useState("");
+  const diff = v.verification;
+  if (!v.manifest.packet)
+    return <p>该版本没有官方快照清单。请使用新版 Kit 生成报告后上传。</p>;
+  const scope =
+    v.manifest.mode === "A"
+      ? "云端独立运行相同源码、参数和冻结快照，逐日对比因子、信号、成交、费用和净值。"
+      : "云端只使用提交的目标权重重放交易并核对账本。不会上传代码，也无法确认私有模型的信号。";
+  return (
+    <div className="stack">
+      <p>{tr(scope)}</p>
+      <div className="tools">
+        {diff ? (
+          <>
+            <strong className={diff.match ? "" : "warning"}>
+              {tr(
+                diff.match
+                  ? diff.scope === "full"
+                    ? "完整一致性通过"
+                    : "账本一致性通过"
+                  : "存在差异",
+              )}
+            </strong>
+            <span>
+              {diff.days} {tr("个交易日")} · {diff.differences.length}{" "}
+              {tr("处差异")}
+            </span>
+            {diff.first && (
+              <b>
+                {tr("首次差异")} {diff.first}
+              </b>
+            )}
+            <button onClick={() => saveJson("comparison-" + v.id, diff)}>
+              下载差异报告
+            </button>
+            <button
+              onClick={async () => {
+                try {
+                  saveJson(
+                    "verification-" + v.id,
+                    await api(root + "versions/" + v.id + "/verification"),
+                  );
+                } catch (e) {
+                  warn((e as Error).message);
+                }
+              }}
+            >
+              下载云端复核记录
+            </button>
+          </>
+        ) : (
+          <button className="primary" onClick={submit} disabled={disabled}>
+            开始验证
+          </button>
+        )}
+      </div>
+      {error && <p className="warning">{error}</p>}
+      {!!diff?.differences.length && (
+        <Grid
+          headers={["日期", "区间", "类别", "字段", "本地", "云端"]}
+          rows={diff.differences.map((r) => [
+            r.day || "—",
+            r.segment,
+            r.group,
+            r.field,
+            JSON.stringify(r.local),
+            JSON.stringify(r.cloud),
+          ])}
+        />
       )}
+      <details>
+        <summary>运行清单</summary>
+        <Raw value={v.report.provenance} />
+      </details>
     </div>
   );
 }

@@ -1,16 +1,11 @@
-"""SDK executed ONLY by CPython/WASI. Host validates every response independently."""
-
-import sys
-
-if sys.platform != "wasi":
-    raise RuntimeError("WASI only")
+"""WASI guest entry point. The local native adapter reuses its context and declarations."""
 
 import json
 import random
+import sys
 import traceback
 from types import SimpleNamespace
 
-random.seed(42)
 output = sys.stdout
 logs = []
 
@@ -99,7 +94,18 @@ class Context(SimpleNamespace):
         return targets
 
 
+def declarations(env):
+    return {
+        "features": env.get("FEATURES", [["momentum", 20, 0]]),
+        "every": env.get("EVERY", 5),
+        "horizon": env.get("HORIZON", 5),
+        "target": env.get("TARGET", "excess"),
+        "train": "train" in env,
+    }
+
+
 def main():
+    random.seed(42)
     first = json.loads(input())
     if first.get("check"):
         print("wasi-ready")
@@ -107,13 +113,7 @@ def main():
     env = {"__name__": "strategy", "print": log}
     exec(compile(first["source"], "strategy.py", "exec"), env)  # noqa: S102 - WASI guest only
     fn = env["on_close"]
-    emit(
-        features=env.get("FEATURES", [["momentum", 20, 0]]),
-        every=env.get("EVERY", 5),
-        horizon=env.get("HORIZON", 5),
-        target=env.get("TARGET", "excess"),
-        train="train" in env,
-    )
+    emit(**declarations(env))
     for line in sys.stdin:
         value = json.loads(line)
         op = value.pop("op")
@@ -124,14 +124,17 @@ def main():
             emit(weights=fn(ctx))
 
 
-try:
-    main()
-except Exception as e:  # noqa: BLE001 - serialize errors in guest code
-    frames = [
-        r.lineno
-        for r in traceback.extract_tb(e.__traceback__)
-        if r.filename == "strategy.py"
-    ]
-    emit(
-        error=f"{type(e).__name__} line {getattr(e, 'lineno', None) or (frames[-1] if frames else '?')} · {str(e)[:300]}"
-    )
+if __name__ == "__main__":
+    if sys.platform != "wasi":
+        raise RuntimeError("WASI only")
+    try:
+        main()
+    except Exception as e:  # noqa: BLE001 - serialize errors in guest code
+        frames = [
+            r.lineno
+            for r in traceback.extract_tb(e.__traceback__)
+            if r.filename == "strategy.py"
+        ]
+        emit(
+            error=f"{type(e).__name__} line {getattr(e, 'lineno', None) or (frames[-1] if frames else '?')} · {str(e)[:300]}"
+        )

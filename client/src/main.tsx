@@ -41,6 +41,7 @@ import { tr } from "./i18n";
 import { Navigation } from "./Navigation";
 import { navigation, readRoute } from "./routes";
 import { AccountsDesk } from "./AccountsDesk";
+import { KitCenter, TokenCenter } from "./ResearchTools";
 import { LocalStudio } from "./LocalStudio";
 import { Studio, Permissions, type PaperEntry, type Project } from "./Studio";
 import "./terminal.css";
@@ -67,6 +68,7 @@ function App({
   const [charts, setCharts] = useState({ bonds: "", futures: "" });
   const [spotPage, showSpotPage] = useState(0);
   const [session, update] = useState(empty);
+  const [binding, bind] = useState("");
   const [active, setActive] = useState<string>(() => readRoute(list).page);
   const current = list.find((r) => r.page === active)!;
   const [history, visit] = useState<string[]>([active]);
@@ -247,7 +249,7 @@ function App({
   const studio = active === "代码策略";
   const index = active === "账户总览";
   const standalone =
-    studio || active === "本地策略" || index || active === "模型设置";
+    current.prefix === "research" || index || active === "模型设置";
   const etf = etfPages.includes(active);
   const paper = active === "ETF 模拟盘" || active === "ETF 回放";
   const live = active === "盘中模拟";
@@ -325,8 +327,24 @@ function App({
             />
           )}
           {active === "模型设置" && <ModelSettings go={go} />}
+          {active === "Python SDK" && (
+            <KitCenter
+              tokens={() => {
+                bind("");
+                go("令牌管理");
+              }}
+            />
+          )}
+          {active === "令牌管理" && (
+            <TokenCenter initial={binding} clear={() => bind("")} />
+          )}
           {active === "本地策略" && (
             <LocalStudio
+              go={go}
+              token={(run) => {
+                bind(run);
+                go("令牌管理");
+              }}
               account={(id) => {
                 pickAccount({ id, page: "ETF 模拟盘" });
                 go("ETF 模拟盘");
@@ -467,6 +485,8 @@ function App({
                     "账户总览",
                     "代码策略",
                     "本地策略",
+                    "Python SDK",
+                    "令牌管理",
                     "模型设置",
                   ].includes(page) ||
                   page === "盘中模拟" ||

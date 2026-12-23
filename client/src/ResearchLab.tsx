@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, Panel, fmt } from "./common";
-import { Grid, useGet, type Directory } from "./EtfShared";
+import { Grid, type Directory } from "./EtfShared";
 
 export const base = "research/v1/";
 export type Data = Directory & {
@@ -135,82 +135,21 @@ export function Trades({ rows }: { rows: Order[] }) {
   );
 }
 export function ResearchDocs() {
-  const [rev, set] = useState(0),
-    [token, show] = useState(""),
-    [label, edit] = useState("Python"),
-    [days, life] = useState(30),
-    [error, warn] = useState(""),
+  const [error, warn] = useState(""),
     [sample, display] = useState("");
-  const tokens = useGet<{ label: string; id: number; expires: number }[]>(
-    base + "tokens",
-    rev,
-  );
-  async function run(key: string, id?: number) {
+  async function run(key: string) {
     try {
       warn("");
-      if (key === "tokens") {
-        const r = await api<{ token: string }>(
-          base + key + (id ? "/" + id : ""),
-          id ? {} : { label, days },
-          id ? "DELETE" : "POST",
-        );
-        show(r.token || "");
-        set(rev + 1);
-      } else {
-        const data = await api(base + key);
-        if (key === "openapi.json") saveJson("research-v1", data);
-        else display(JSON.stringify(data, null, 2).slice(0, 1800));
-      }
+      const data = await api(base + key);
+      if (key === "openapi.json") saveJson("research-v1", data);
+      else display(JSON.stringify(data, null, 2).slice(0, 1800));
     } catch (e) {
       warn((e as Error).message);
     }
   }
   return (
     <div className="et stack">
-      <Panel title="只读研究令牌">
-        <div className="et-fields">
-          <label>
-            用途
-            <input value={label} onChange={(e) => edit(e.target.value)} />
-          </label>
-          <label>
-            有效天数
-            <input
-              type="number"
-              min={1}
-              max={365}
-              value={days}
-              onChange={(e) => life(+e.target.value)}
-            />
-          </label>
-        </div>
-        <button className="primary" onClick={() => run("tokens")}>
-          生成令牌
-        </button>
-        {token && (
-          <div className="strategy-info">
-            令牌仅显示一次，请妥善保存。
-            <input
-              type="text"
-              readOnly
-              value={token}
-              onClick={(e) => e.currentTarget.select()}
-            />
-            <button onClick={() => show("")}>隐藏</button>
-          </div>
-        )}
-        {(error || tokens.error) && (
-          <p className="warning">{error || tokens.error}</p>
-        )}
-        <Grid
-          headers={["用途", "到期时间", "操作"]}
-          rows={(tokens.value || []).map((t) => [
-            t.label,
-            new Date(t.expires * 1000).toLocaleString(),
-            <button onClick={() => run("tokens", t.id)}>撤销</button>,
-          ])}
-        />
-      </Panel>
+      {error && <p className="warning">{error}</p>}
       <Panel
         title="Research API · v1"
         actions={
@@ -218,8 +157,8 @@ export function ResearchDocs() {
         }
       >
         <p>
-          研究令牌只读公共行情。上传报告和模拟实测请在「本地策略」创建专用令牌。请使用
-          HTTPS。
+          三类令牌均在「策略研究 →
+          令牌管理」申请。研究数据令牌只读公共行情。请使用 HTTPS。
         </p>
         <code>{location.origin}/api/research/v1/</code>
         <Grid
@@ -228,6 +167,11 @@ export function ResearchDocs() {
             ["datasets", "—", "品种、版本和快照"],
             ["bars", "code, version, start?, end?", "日线和事件"],
             ["curves", "snapshot, start?, end?", "收益率 %、利差、汇率"],
+            [
+              "snapshot",
+              "symbol, benchmark, version, benchmark_version, snapshot?, ident?",
+              "统一回测快照",
+            ],
             ["archive", "code, start?, end?", "研究档案"],
             ["factors", "—", "因子字典"],
           ].map(([key, param, title]) => [

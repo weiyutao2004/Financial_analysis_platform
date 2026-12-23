@@ -632,6 +632,7 @@ def purge(feed):
         local_strategy,
         research_api,
         studio,
+        token_center,
         training,
     )
 
@@ -662,6 +663,8 @@ def purge(feed):
                 local_live.journal,
                 local_strategy.requests,
                 local_strategy.tokens,
+                local_strategy.checks,
+                token_center.usage,
                 local_strategy.reports,
                 local_strategy.versions,
                 local_strategy.projects,

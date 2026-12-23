@@ -58,7 +58,8 @@ def live_inputs(db, uid, ident):
     if r.ended or not v.frozen:
         raise HTTPException(409, "版本未冻结或已停止")
     m = local.Manifest.model_validate(v.manifest)
-    return m, {"spec": v.spec, "model": m.model, "parameters": m.parameters}
+    model = None if m.packet and v.spec and not v.spec["train"] else m.model
+    return m, {"spec": v.spec, "model": model, "parameters": m.parameters}
 
 
 def validate_local(db, uid, setup, a):

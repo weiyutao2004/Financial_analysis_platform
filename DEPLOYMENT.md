@@ -2,7 +2,13 @@
 
 浏览器访问同一 HTTPS 站点，页面、API 和 WebSocket 都经过同一台反向代理。后端监听 127.0.0.1 的 8765 端口。当前版本在一个进程内维护登录会话、行情流和撮合状态，每个数据库运行一个衡川进程。重启会注销所有会话。个人债券库、研究记录、模拟账本、偏好和快照保存在数据库。
 
-## v0.19.0 全新部署
+## v0.20.0 统一回测引擎
+
+从 v0.19.0 升级时，停服并备份数据库、主密钥、配置和 data。更新完整仓库、安装锁定依赖、重建前端并重启服务。首次启动自动创建研究快照、SDK 归档、复核及令牌使用记录表。使用原库即可。原始回测、验证结果和实测分别存储，备份应包含整个数据库。监控快照及明细的增长。此前的单文件 SDK 无法补生成缺失的历史快照。
+
+在 Linux x86-64 的服务器安装第 1 节所述的 Python 隔离运行时。登录后在「策略研究 → Python SDK」核对 SDK 与引擎版本，下载并保留 ZIP。首次访问清单或下载时归档。相同版本的内容若被改动会拒绝发布，需要恢复原件或递增 SDK 版本，变更引擎也需递增引擎版本。生产环境不得在包目录放置本地私有代码。转发复核请求时建议配置 proxy_read_timeout 300s。重启后未完成的同步复核可用同一版本重新提交。
+
+## 早于 v0.19.0 或从空库全新部署
 
 1. 停用原服务，离线备份数据库、配置、主密钥和 `data/`。把原目录和原数据库留作回退。此版本没有旧数据迁移步骤，旧用户、授权、偏好、自选和账本不会自动转入新服务。启动时若发现旧版盘中账户表且缺少订单表，会在建表前退出。不要手动补表绕过检查。
 2. 在新目录检出新版本，准备独立的空数据库和空 `data/`，按第 1、2、6 节部署。创建管理员并启用二次验证，重新配置 OANDA、行情、ETF 数据、邀请码和策略权限。确认命令行与 systemd 使用同一套新数据库和新主密钥。每个数据库只启动一个应用进程，确保时钟同步和数据库持久化。
@@ -11,7 +17,7 @@
 
 ### 本地策略与权限
 
-请保留仓库根目录的 hengchuan.py、LOCAL_SDK.md 和 examples 目录，供网页动态生成下载包。反向代理需转发 Authorization、X-Bond-Desk 及 Content-Length，允许最高 8 MiB 的 JSON 请求。避免记录令牌或请求体。网页会话在重启后失效，已签发的专用令牌在有效期内仍可使用。确认数据库和 Agent 待发目录使用持久化存储。
+请保留仓库根目录的 hengchuan/、hengchuan_core/、kit/（含 .env.example）、examples/、LOCAL_SDK.md 和 client/src/PythonAPI.md，供网页动态生成下载包。反向代理需转发 Authorization、X-Bond-Desk 及 Content-Length，允许最高 8 MiB 的 JSON 请求。避免记录令牌或请求体。网页会话在重启后失效，已签发的专用令牌在有效期内仍可使用。确认数据库和 Agent 待发目录使用持久化存储。
 
 在个人账户上按需授予本地策略、仅观察和自动模拟权限。A 另需下方 WASI 与 Python 权限，B 使用个人电脑上的 Agent。新授权默认关闭，先在仅观察模式检查行情维护、决策与任务日期。详见 [本地 Python SDK](LOCAL_SDK.md)。
 
@@ -88,7 +94,7 @@ proxy_http_version 1.1;
 proxy_set_header Host $http_host;
 proxy_set_header Upgrade $http_upgrade;
 proxy_set_header Connection $hc_connection;
-proxy_read_timeout 180s;
+proxy_read_timeout 300s;
 location = /api/login {
     limit_req zone=hc_login burst=5 nodelay;
     limit_req_status 429;

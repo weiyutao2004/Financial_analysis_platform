@@ -39,9 +39,11 @@ from . import (
     onshore,
     quality,
     research_api,
+    sdk,
     spot,
     store,
     studio,
+    token_center,
     training,
 )
 from .admin import refresh_lock
@@ -242,6 +244,8 @@ app.include_router(arena.router)
 app.include_router(admin_router)
 app.include_router(etf.router)
 app.include_router(research_api.router)
+app.include_router(sdk.router)
+app.include_router(token_center.router)
 app.include_router(research_api.admin)
 app.include_router(etf_paper.router)
 app.include_router(studio.router)

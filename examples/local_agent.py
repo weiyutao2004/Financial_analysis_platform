@@ -1,45 +1,21 @@
-"""Run from the same private directory used for local_upload.py B --upload."""
+"""Trusted B-mode strategy. One process and one outbox per run."""
 
-import json
-import sys
+import argparse
 from pathlib import Path
 
-from hosted import score
-
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
-from hengchuan import Agent, ResearchClient
-
-
-def main():
-    agent = Agent.from_env()
-    research = ResearchClient.from_env()
-    folder = Path(agent.version)
-    code = (HERE / "hosted.py").read_bytes()
-    model = (folder / "model.json").read_bytes()
-    params = json.loads((folder / "params.json").read_text(encoding="utf-8"))
-    symbol = (folder / "symbol.txt").read_text(encoding="utf-8")
-
-    def decide(task):
-        bars = research.bars(symbol, task["versions"][symbol], end=task["day"])
-        rows = bars["rows"][-6:]
-        if (
-            len(rows) < 6
-            or rows[-1]["d"] != task["day"]
-            or any(r["flags"] for r in rows)
-            or any(d >= rows[0]["d"] for d in bars["gaps"])
-        ):
-            return None
-        return score(symbol, [r["total"] for r in rows], params, json.loads(model))
-
-    agent.serve(
-        decide,
-        code=code,
-        model=model,
-        parameters=params,
-        outbox=folder / (agent.run + ".pending.json"),
-    )
-
+import hengchuan as hc
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--once", action="store_true")
+    parser.add_argument("--folder", default="reports/latest")
+    args = parser.parse_args()
+    agent = hc.Agent.from_env()
+    result = hc.open_result(args.folder)
+    print(
+        agent.follow(
+            result,
+            outbox=Path(args.folder) / (agent.run + ".pending.json"),
+            once=args.once,
+        )
+    )
