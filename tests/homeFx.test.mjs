@@ -79,7 +79,13 @@ test("stale, asynchronous, invalid, future and closed legs cannot produce a live
     assert.equal(d.tick, undefined);
   }
   const u = fixture();
-  u.time += 6;
+  u.time += 30;
+  assert.equal(display("EUR/USD", [], "blend", u).state, "live");
+  u.time += 0.1;
+  assert.equal(display("EUR/USD", [], "blend", u).state, "stale");
+  u.quoteAge = 45;
+  assert.equal(display("EUR/USD", [], "blend", u).state, "live");
+  u.quoteAge = 5;
   assert.equal(display("EUR/USD", [], "blend", u).state, "stale");
 });
 

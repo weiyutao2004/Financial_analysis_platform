@@ -297,7 +297,7 @@ def test_home_public_ws_scope_filter_and_age(site):
     )
     with a.websocket_connect(path, headers={"origin": "http://testserver"}) as sock:
         packet = sock.receive_json()
-        assert set(packet) == {"time", "pairs", "daily", "hidden"}
+        assert set(packet) == {"time", "pairs", "daily", "hidden", "quoteAge"}
         assert list(packet["pairs"]) == [SYMBOL]
         assert packet["pairs"][SYMBOL] == {
             "bid": 1.018,
@@ -305,6 +305,9 @@ def test_home_public_ws_scope_filter_and_age(site):
             "ts": now,
             "state": "live",
         }
+    assert packet["quoteAge"] == 30
+    assert home.public(feed, set(), now + 6)["pairs"][SYMBOL]["state"] == "live"
+    feed.set_quote_age(5)
     assert home.public(feed, set(), now + 6)["pairs"][SYMBOL]["state"] == "stale"
     assert home.public(feed, set(), now + 14)["pairs"][SYMBOL]["state"] == "offline"
 
@@ -526,7 +529,7 @@ def test_home_poll_requires_workspace_and_honors_visibility(site):
     response = alice.get(quotes)
     assert response.headers["cache-control"] == "no-store"
     data = response.json()
-    assert set(data) == {"time", "pairs", "daily", "hidden"}
+    assert set(data) == {"time", "pairs", "daily", "hidden", "quoteAge"}
     assert set(data["pairs"]) == set(data["daily"]) == {"USD_JPY"}
     assert data["hidden"] == [SYMBOL]
 

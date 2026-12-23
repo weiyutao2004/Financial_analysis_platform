@@ -6,12 +6,12 @@ import "./workspace.css";
 import { ConfirmClosure } from "./Members";
 
 export type Preferences = {
-  etfs?: string[];
+  watchlist?: string[] | null;
+  focus?: string;
+  pinned?: string;
   etfPlan?: string;
   fxMode?: import("./homeFx").FxMode;
   language?: Language;
-  watch?: string[] | null;
-  cards?: string[] | null;
   days?: number;
 };
 export type Session = {
@@ -21,7 +21,8 @@ export type Session = {
   login: string;
   prefs: Preferences;
 };
-export type Update = (changes: Preferences) => void;
+type PreferenceChange = Preferences | ((latest: Preferences) => Preferences);
+export type Update = (changes: PreferenceChange) => Promise<boolean>;
 
 function LanguagePicker({
   value,
@@ -60,8 +61,12 @@ export function Gate({
   const [language, change] = useState<Language>("system");
   const [closing, close] = useState(false);
   const [dialog, show] = useState(false);
-  const [queue] = useState(() => ({ current: Promise.resolve() }));
+  const [queue] = useState(() => ({
+    current: Promise.resolve(),
+    prefs: {} as Preferences,
+  }));
   function accept(s: Session) {
+    queue.prefs = s.prefs;
     enter(s);
     setWorkspace(s.session);
     change(s.prefs.language || "system");
@@ -75,6 +80,7 @@ export function Gate({
       .catch((e) => fail(e.message))
       .finally(() => setReady(true));
     const expire = () => {
+      queue.prefs = {};
       setWorkspace("");
       enter(undefined);
       first(false);
@@ -129,7 +135,7 @@ export function Gate({
         if (prefs.language !== s.prefs.language) {
           setWorkspace(s.session);
           try {
-            await api("preferences", prefs, "PUT");
+            await api("preferences", { language }, "PUT");
           } catch (e) {
             fail((e as Error).message);
           }
@@ -223,20 +229,30 @@ export function Gate({
               {tr(invite ? "返回登录" : "使用邀请码激活")}
             </button>
           )}
-          <small>HENGCHUAN RESEARCH　·　v0.18.0</small>
+          <small>HENGCHUAN RESEARCH　·　v0.19.0</small>
         </form>
       </div>
     );
-  function update(part: Preferences) {
-    if (!user) return;
-    const prefs = { ...user.prefs, ...part };
-    accept({ ...user, prefs });
-    const id = user.session;
-    queue.current = queue.current
-      .then(async () => {
-        if (workspace === id) await api("preferences", prefs, "PUT");
-      })
-      .catch((e) => fail(e.message));
+  function update(part: PreferenceChange) {
+    const current = user;
+    if (!current) return Promise.resolve(false);
+    const saved = queue.current.then(async () => {
+      if (workspace !== current.session) return false;
+      try {
+        // Resolve quick successive stars against the preceding acknowledged list.
+        const delta = typeof part === "function" ? part(queue.prefs) : part;
+        const prefs = await api<Preferences>("preferences", delta, "PUT");
+        if (workspace !== current.session) return false;
+        fail("");
+        accept({ ...current, prefs });
+        return true;
+      } catch (e) {
+        if (workspace === current.session) fail((e as Error).message);
+        return false;
+      }
+    });
+    queue.current = saved.then(() => {});
+    return saved;
   }
   const tools = (
     <div className="account-line">

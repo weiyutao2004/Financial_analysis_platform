@@ -1,4 +1,5 @@
 import { Activity, useEffect, useState, useRef } from "react";
+import { watchKeys, toggleKey } from "./watchlist";
 import { Star } from "lucide-react";
 import {
   api,
@@ -104,7 +105,9 @@ function Workspace({
   ]
     .slice(0, 8)
     .filter((c) => ready.includes(c));
-  const watch = user.prefs.etfs ?? [];
+  const watch = watchKeys(user.prefs)
+    .filter((k) => k.startsWith("etf:"))
+    .map((k) => k.slice(4));
   const choose = (c: string) => {
     pick(c);
     setPeers((old) => old.filter((k) => k !== c));
@@ -178,13 +181,7 @@ function Workspace({
           <Overview
             obj={obj}
             watch={watch}
-            toggle={(c) =>
-              persist({
-                etfs: watch.includes(c)
-                  ? watch.filter((k) => k !== c)
-                  : [...watch, c],
-              })
-            }
+            toggle={(c) => persist((latest) => toggleKey(latest, "etf:" + c))}
             choose={choose}
             code={code}
           />

@@ -198,11 +198,22 @@ def locked():
     )
 
 
+class QuotePolicy(Input):
+    seconds: int = Field(strict=True, ge=1, le=120)
+
+
+@router.put("/quote-policy")
+def quote_policy(body: QuotePolicy, request: Request):
+    request.app.state.feed.set_quote_age(body.seconds)
+    return body
+
+
 @router.get("/oanda")
 def config(request: Request):
     feed = request.app.state.feed
     cfg = feed.cfg
     return {
+        "quoteAge": feed.quote_age,
         "configured": bool(cfg),
         "locked": locked(),
         "account": cfg.account if cfg else "",
@@ -273,6 +284,15 @@ async def configure(body: Connection, request: Request):
                     for p in book["positions"]
                 ):
                     raise HTTPException(409, "仍有未平仓头寸依赖原订阅，无法移除")
+                if any(
+                    not convertible(
+                        o["symbol"],
+                        feed.ledger.books[book][1]["config"]["currency"],
+                        routes,
+                    )
+                    for book, o in feed.ledger.pending.items()
+                ):
+                    raise HTTPException(409, "待成交订单依赖原订阅，无法移除")
                 oanda.save_config(cfg)
                 feed.disconnect("正在切换行情")
             await feed.stop()

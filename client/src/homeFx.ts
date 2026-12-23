@@ -1,14 +1,10 @@
 // Presentation only. Never append a live price to a research snapshot.
 export type FxMode = "blend" | "history" | "oanda";
 export type State =
-  | "live"
-  | "closed"
-  | "stale"
-  | "offline"
-  | "reference"
-  | "none";
+  "live" | "closed" | "stale" | "offline" | "reference" | "none";
 export type Price = { state: State; bid?: number; ask?: number; ts?: number };
 export type Update = {
+  quoteAge?: number;
   hidden?: string[];
   transport?: "ws" | "http" | "offline";
   time: number;
@@ -54,7 +50,8 @@ function tick(u: Update, l: Leg): Tick | undefined {
     bid: l.reverse ? 1 / ask : bid,
     ask: l.reverse ? 1 / bid : ask,
     ts,
-    state: state === "live" && u.time - ts > 5 ? "stale" : state,
+    state:
+      state === "live" && u.time - ts > (u.quoteAge ?? 30) ? "stale" : state,
     cross: false,
   };
 }

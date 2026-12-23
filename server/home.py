@@ -79,7 +79,7 @@ def public(feed, hidden, stamp):
             if q and q["active"] and q["ts"] <= stamp + 0.5:
                 row.update(bid=q["bid"], ask=q["ask"], ts=q["ts"])
             quotes[s] = row
-        return {"time": stamp, "pairs": quotes}
+        return {"time": stamp, "pairs": quotes, "quoteAge": feed.quote_age}
 
 
 class Dashboard:

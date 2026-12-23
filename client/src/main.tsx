@@ -12,7 +12,8 @@ import { EtfAdmin } from "./EtfAdmin";
 
 import { EtfPaper } from "./EtfPaper";
 import { Credit } from "./Credit";
-import { Workbench, FxMarket, dollarEuro, yuanDollar } from "./FxMarket";
+import { watchKeys, toggleKey } from "./watchlist";
+import { Workbench, FxMarket, dollarEuro } from "./FxMarket";
 import { type Pair, codes, pairName } from "./cross";
 import { api, time, type Market, type Book, type Instrument } from "./common";
 import { Overview, Curves, Sources, EtfSources } from "./Markets";
@@ -44,23 +45,6 @@ import { LocalStudio } from "./LocalStudio";
 import { Studio, Permissions, type PaperEntry, type Project } from "./Studio";
 import "./terminal.css";
 const replays = ["历史模拟", "分钟回放", "人机对战", "交易复盘"];
-function initialWatch(watch?: string[] | null) {
-  if (watch)
-    return watch.flatMap((x) => {
-      const [target, origin] = x.split("/") as [Pair["target"], Pair["origin"]];
-      return codes.includes(target) &&
-        codes.includes(origin) &&
-        target !== origin
-        ? [{ origin, target }]
-        : [];
-    });
-  return [
-    dollarEuro,
-    yuanDollar,
-    { origin: "JPY", target: "USD" },
-    { origin: "USD", target: "GBP" },
-  ] as Pair[];
-}
 function App({
   user,
   persist,
@@ -86,9 +70,12 @@ function App({
   const [active, setActive] = useState<string>(() => readRoute(list).page);
   const current = list.find((r) => r.page === active)!;
   const [history, visit] = useState<string[]>([active]);
-  const [watch, setWatch] = useState<Pair[]>(() =>
-    initialWatch(user.prefs.watch),
-  );
+  const watch = watchKeys(user.prefs).flatMap((key): Pair[] => {
+    const [target, origin] = key.split("/") as [Pair["target"], Pair["origin"]];
+    return codes.includes(target) && codes.includes(origin) && target !== origin
+      ? [{ origin, target }]
+      : [];
+  });
   const [pair, change] = useState<Pair>(dollarEuro);
   const [study, openStudy] = useState<
     Launch & { id: number; snapshot: number }
@@ -97,14 +84,8 @@ function App({
   const [entry, launch] = useState<{ pair?: Pair; fund?: string; key: number }>(
     { key: 0 },
   );
-  const toggle = (p: Pair) => {
-    const active = watch.some((v) => pairName(v) === pairName(p));
-    const next = active
-      ? watch.filter((v) => pairName(v) !== pairName(p))
-      : [...watch, p];
-    setWatch(next);
-    persist({ watch: next.map(pairName) });
-  };
+  const toggle = (p: Pair) =>
+    persist((latest) => toggleKey(latest, pairName(p)));
   const [selected, setMarket] = useState<Market>();
   const [book, setBook] = useState<Book>({ version: 0, bonds: [] });
   const [editing, setEdit] = useState<Instrument>();
@@ -504,7 +485,6 @@ function App({
                           m={market}
                           prefs={user.prefs}
                           persist={persist}
-                          watch={watch}
                           open={open}
                           quote={quote}
                           go={(dest) => {

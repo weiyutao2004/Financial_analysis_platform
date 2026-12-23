@@ -11,7 +11,9 @@ import {
   type FxMode,
 } from "./homeFx";
 import { useDashboard } from "./useDashboard";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect, type ReactNode } from "react";
+import { WatchEditor } from "./WatchEditor";
+import { watchKeys } from "./watchlist";
 import { ArrowLeftRight, ArrowRight, Star } from "lucide-react";
 import {
   type Market,
@@ -285,10 +287,18 @@ function dailyMove(d: Display) {
     </span>
   );
 }
+function ListedChart({
+  path,
+  render,
+}: {
+  path: string;
+  render: (detail: ReturnType<typeof useGet<Details>>) => ReactNode;
+}) {
+  return render(useGet<Details>(path));
+}
 export function Workbench({
   m,
   open,
-  watch,
   go,
   quote,
   recent,
@@ -304,8 +314,7 @@ export function Workbench({
   quote: (p: Pair) => void;
   recent: string[];
   findEtf: (code: string) => void;
-} & Props) {
-  const baseline = ["EUR/USD", "credit:AA:3"];
+} & Omit<Props, "watch">) {
   const history = creditHistory(m, "国债");
   const choices = new Map<string, string>();
   for (const origin of codes)
@@ -325,9 +334,9 @@ export function Workbench({
     choices.set("fund:" + k, k + " · " + tr("七日年化"));
   for (const k of Object.keys(m.benchmarks?.series ?? {}))
     choices.set("rate:" + k, k + " · " + tr("基准利率"));
-  const [draft, edit] = useState<{ cards: string[]; days: number }>();
-  const cards = draft?.cards ?? prefs.cards ?? baseline;
-  const period = draft?.days ?? prefs.days ?? 90;
+  const [editing, edit] = useState(false);
+  const keys = watchKeys(prefs);
+  const period = prefs.days ?? 90;
   const old = m.versions[0]?.id !== m.id;
   const mode = old ? "history" : (prefs.fxMode ?? "blend");
   const update = useDashboard(mode !== "history");
@@ -341,27 +350,48 @@ export function Workbench({
     return display(key, seriesCache.get(key)!, mode, update);
   }
   choices.set("USD/CNH", "USD/CNH · " + tr("离岸人民币"));
-  const [focus, select] = useState("");
+  const [focus, select] = useState(prefs.pinned || prefs.focus || "");
   const [multi, layout] = useState(false);
-  const [span, adjust] = useState(0);
-  const catalog = useGet<Directory>("etf");
-  const etfs =
-    prefs.etfs ?? ["511090", "511360"].filter((c) => catalog.value?.quotes[c]);
-  const keys = [
-    ...new Set([
-      ...watch.map(pairName),
-      "USD/CNH",
-      ...cards,
-      "yield:cn:10",
-      "yield:us:10",
-      ...etfs.map((c) => "etf:" + c),
-    ]),
-  ];
+  const [page, turn] = useState(0);
+  const [revision, refresh] = useState(0);
+  const oldPage = Math.min(page, Math.max(0, Math.ceil(keys.length / 6) - 1));
+  const catalog = useGet<Directory>("etf", revision);
+  useEffect(() => {
+    const check = () => {
+      if (!document.hidden) refresh((n) => n + 1);
+    };
+    const timer = window.setInterval(check, 60000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, []);
+  for (const c of Object.keys(catalog.value?.quotes ?? {}))
+    choices.set(
+      "etf:" + c,
+      c + " · " + (catalog.value?.catalog[c]?.name ?? "ETF"),
+    );
   const selected = keys.includes(focus) ? focus : keys[0];
-  const code = selected.split(":")[1],
-    ver = selected.startsWith("etf:") && catalog.value?.quotes[code]?.version;
-  const detail = useGet<Details>(ver ? "etf/" + code + "/" + ver : "");
-  function widget(key: string, i: number, compact = false) {
+  function chart(key: string, i: number) {
+    const code = key.split(":")[1],
+      ver = key.startsWith("etf:") && catalog.value?.quotes[code]?.version;
+    if (ver)
+      return (
+        <ListedChart
+          key={key}
+          path={"etf/" + code + "/" + ver}
+          render={(detail) => widget(key, i, false, detail)}
+        />
+      );
+    return widget(key, i);
+  }
+  function widget(
+    key: string,
+    i: number,
+    compact = false,
+    detail: ReturnType<typeof useGet<Details>> = {},
+  ) {
     const [kind, s, t] = key.split(":");
     const [target, origin] = key.split("/") as Currency[];
     const pair = { target, origin };
@@ -404,7 +434,7 @@ export function Workbench({
                 }))
                 .filter((v) => Number.isFinite(v.value));
     const last = data.at(-1),
-      sample = data.slice(i === -1 ? -span : -period);
+      sample = data.slice(-period);
     const move = data.length > 5 ? last!.value - data.at(-6)!.value : undefined;
     const title =
         kind === "etf"
@@ -416,7 +446,10 @@ export function Workbench({
         <button
           key={key}
           aria-pressed={key === selected}
-          onClick={() => select(key)}
+          onClick={() => {
+            select(key);
+            void persist({ focus: key });
+          }}
         >
           <span>
             <b>{title}</b>
@@ -437,7 +470,7 @@ export function Workbench({
       );
     return (
       <Panel
-        key={i}
+        key={key}
         title={title}
         actions={
           fxData && fxData.state !== "reference" ? (
@@ -447,44 +480,6 @@ export function Workbench({
           )
         }
       >
-        {draft && (
-          <div className="tools">
-            <select
-              aria-label={tr("选择首页指标") + " " + (i + 1)}
-              value={key}
-              onChange={(e) =>
-                edit({
-                  ...draft,
-                  cards: cards.map((v, j) => (j === i ? e.target.value : v)),
-                })
-              }
-            >
-              {Array.from(choices, ([k, n]) => (
-                <option key={k} value={k}>
-                  {n}
-                </option>
-              ))}
-            </select>
-            <button
-              disabled={!i}
-              onClick={() => {
-                const copy = cards.slice();
-                [copy[i], copy[i - 1]] = [copy[i - 1], copy[i]];
-                edit({ ...draft, cards: copy });
-              }}
-            >
-              {tr("前移")}
-            </button>
-            <button
-              disabled={cards.length < 2}
-              onClick={() =>
-                edit({ ...draft, cards: cards.filter((_, j) => i !== j) })
-              }
-            >
-              {tr("移除")}
-            </button>
-          </div>
-        )}
         {i === -1 && (
           <div className="toolbar">
             <span className="muted">
@@ -499,17 +494,6 @@ export function Workbench({
                     : tr("行情快照") + " #" + m.id}
               　{last?.day}
             </span>
-            <div className="tabs">
-              {[30, 90, 250, 0].map((n) => (
-                <button
-                  className={n === span ? "selected" : ""}
-                  key={n}
-                  onClick={() => adjust(n)}
-                >
-                  {n ? n + tr(" 期") : tr("全部")}
-                </button>
-              ))}
-            </div>
           </div>
         )}
         {i === -1 && !last && (
@@ -639,47 +623,42 @@ export function Workbench({
             <option value="history">仅历史参考价</option>
             <option value="oanda">仅 OANDA</option>
           </select>
-          {draft ? (
-            <>
-              <select
-                value={period}
-                onChange={(e) => edit({ ...draft, days: +e.target.value })}
-              >
-                {[30, 90, 365, 0].map((n) => (
-                  <option key={n} value={n}>
-                    {n ? n + tr(" 期") : tr("全部")}
-                  </option>
-                ))}
-              </select>
-              <button
-                disabled={cards.length >= 8}
-                onClick={() => edit({ ...draft, cards: [...cards, "USD/CNY"] })}
-              >
-                {tr("添加卡片")}
-              </button>
-              <button onClick={() => edit({ cards: baseline, days: 90 })}>
-                {tr("恢复默认")}
-              </button>
-              <button onClick={() => edit(undefined)}>{tr("取消")}</button>
-              <button
-                className="primary"
-                onClick={() => {
-                  persist(draft);
-                  edit(undefined);
-                }}
-              >
-                {tr("保存布局")}
-              </button>
-            </>
-          ) : (
-            <>
-              <button onClick={() => layout(!multi)}>
-                {tr(multi ? "返回自选" : "多图看板")}
-              </button>
-              <button onClick={() => edit({ cards, days: period })}>
-                {tr("自定义首页")}
-              </button>
-            </>
+          <select
+            aria-label="行情周期"
+            value={period}
+            onChange={(e) => persist({ days: +e.target.value })}
+          >
+            {[30, 90, 250, 365, 0].map((n) => (
+              <option key={n} value={n}>
+                {n ? n + tr(" 期") : tr("全部")}
+              </option>
+            ))}
+          </select>
+          <button
+            onClick={() => {
+              turn(Math.max(0, Math.floor(keys.indexOf(selected) / 6)));
+              layout(!multi);
+            }}
+          >
+            {tr(multi ? "返回自选" : "多图看板")}
+          </button>
+          <button className="primary" onClick={() => edit(true)}>
+            管理自选
+          </button>
+          {editing && (
+            <WatchEditor
+              prefs={prefs}
+              choices={choices}
+              close={() => edit(false)}
+              save={async (changes) => {
+                const ok = await persist(changes);
+                if (ok) {
+                  select(changes.focus || "");
+                  turn(0);
+                }
+                return ok;
+              }}
+            />
           )}
         </div>
       </div>
@@ -709,35 +688,48 @@ export function Workbench({
               </>
             )}
           </small>
-          <button onClick={() => go("离岸行情")}>
-            {tr("离岸行情")} · USD/CNH <ArrowRight size={14} />
-          </button>
         </div>
       )}
-      {multi || draft ? (
-        <div className="desk-cards">{cards.map((k, i) => widget(k, i))}</div>
+      {!keys.length ? (
+        <Panel title="自选">
+          <button onClick={() => edit(true)}>添加自选</button>
+        </Panel>
+      ) : multi ? (
+        <>
+          {keys.length > 6 && (
+            <div className="tools">
+              <button disabled={!oldPage} onClick={() => turn(oldPage - 1)}>
+                上一页
+              </button>
+              {oldPage + 1} / {Math.ceil(keys.length / 6)}
+              <button
+                disabled={(oldPage + 1) * 6 >= keys.length}
+                onClick={() => turn(oldPage + 1)}
+              >
+                下一页
+              </button>
+            </div>
+          )}
+          <div className="desk-cards">
+            {keys
+              .slice(oldPage * 6, oldPage * 6 + 6)
+              .map((k, i) => chart(k, i))}
+          </div>
+        </>
       ) : (
         <div className="watchdesk">
           <div className="watchlist">
             <div className="toolbar">
-              <b>{tr("自选")}</b>
-              <button onClick={() => go("货币对行情")}>＋ {tr("汇率")}</button>
-              <button onClick={() => go("债券 ETF")}>＋ ETF</button>
+              <b>
+                {tr("自选")} · {keys.length}
+              </b>
             </div>
             {keys.map((key) => widget(key, -1, true))}
           </div>
-          {widget(selected, -1)}
+          {chart(selected, -1)}
         </div>
       )}
-      <small className="muted">
-        {old
-          ? tr("历史快照已关闭实时报价。")
-          : mode === "history"
-            ? null
-            : tr(
-                "OANDA 补充行情按 UTC 日收盘，实时点为买卖中间价。USD/CNY 是在岸参考价，离岸行情请选 USD/CNH。套息试算使用原快照。",
-              )}
-      </small>
+      {old && <small className="muted">{tr("历史快照已关闭实时报价。")}</small>}
       <div className="tools">
         <small>{tr("最近研究")}</small>
         {recent.length ? (
@@ -750,54 +742,6 @@ export function Workbench({
           <span className="muted">{tr("暂无记录")}</span>
         )}
       </div>
-      {multi && (
-        <Panel
-          title="自选汇率"
-          actions={<button onClick={() => go("货币对行情")}>管理自选</button>}
-        >
-          <div className="watch-grid">
-            {watch.map((p) => {
-              const d = currency(pairName(p), p);
-              const history = d.data;
-              const v = history.at(-1)?.value;
-              const diff =
-                history.length > 1
-                  ? (d.change ??
-                    (!history.at(-1)?.source
-                      ? 100 * (v! / history.at(-2)!.value - 1)
-                      : undefined))
-                  : undefined;
-              return (
-                <button key={pairName(p)} onClick={() => quote(p)}>
-                  <b>{pairName(p)}</b>
-                  <strong>{fmt(v, priceDigits(v ?? 1))}</strong>
-                  <span
-                    className={
-                      diff == null
-                        ? "muted"
-                        : diff > 0
-                          ? "spot-up"
-                          : "spot-down"
-                    }
-                  >
-                    {diff == null ? "—" : signed(diff) + "%"}
-                  </span>
-                  {d.state !== "reference" && quoteLabel(d)}
-                  <small>
-                    {history.at(-1)?.day ?? "无数据"}
-                    {d.change != null ? " · " + tr("较前收盘") : ""}
-                  </small>
-                </button>
-              );
-            })}
-          </div>
-          <p>
-            {watch.length
-              ? "实时涨跌幅与 OANDA 前收盘比较，参考价与前一报价日比较。点击货币对查看历史行情。"
-              : "在货币对行情中加星，跟随账号保存。"}
-          </p>
-        </Panel>
-      )}
     </>
   );
 }

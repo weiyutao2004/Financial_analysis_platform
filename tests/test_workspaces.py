@@ -105,11 +105,12 @@ def test_roles_and_login(site):
     assert a.get("/api/book", headers={"X-Workspace": "old-tab"}).status_code == 401
     assert a.put(
         "/api/preferences",
-        json={"language": "en", "watch": ["USD/CNY"], "cards": ["credit:AA:3"]},
+        json={"language": "en", "watchlist": ["USD/CNY", "credit:AA:3"]},
     ).is_success
     assert client("bob").get("/api/session").json()["prefs"] == {}
-    assert client("alice").get("/api/session").json()["prefs"]["cards"] == [
-        "credit:AA:3"
+    assert client("alice").get("/api/session").json()["prefs"]["watchlist"] == [
+        "USD/CNY",
+        "credit:AA:3",
     ]
     with store.engine.begin() as db:
         once = accounts.issue(db, 1, "admin")
@@ -208,6 +209,7 @@ def test_shared_quotes_private_ledger_and_ws_revocation(site):
             root + "/accounts/" + str(i),
             json={
                 "version": 1,
+                "requestId": "test-order",
                 "action": "long" if i == 1 else "short",
                 "lots": 0.1,
             },
@@ -218,10 +220,13 @@ def test_shared_quotes_private_ledger_and_ws_revocation(site):
     assert [len(s["accounts"]) for s in states] == [1, 1]
     assert [s["accounts"][0]["positions"][0]["side"] for s in states] == [1, -1]
     assert (
-        b.post(root + "/accounts/1", json={"action": "close", "version": 2}).status_code
+        b.post(
+            root + "/accounts/1",
+            json={"requestId": "test-order", "action": "close", "version": 2},
+        ).status_code
         == 404
     )
-    for action in ("equity", "trades"):
+    for action in ("equity", "trades", "orders"):
         assert b.get(root + "/accounts/1/" + action).status_code == 404
     path = root + "/ws?workspace=" + a.headers["X-Workspace"]
     with a.websocket_connect(path, headers={"origin": "http://testserver"}) as ws:
@@ -401,3 +406,38 @@ def test_expired_session_removes_personal_model(site):
     assert a.get("/api/lab/log").status_code == 401
     assert not advisor.SESSIONS
     assert not client("alice").get("/api/lab/model").json()["configured"]
+
+
+def test_shared_watch_preferences(site):
+    _, login = site
+    a, other, b = login("alice"), login("alice"), login("bob")
+
+    def save(client, **values):
+        return client.put("/api/preferences", json=values)
+
+    keys = ["yield:cn:10", "etf:511090", "EUR/USD", "USD/CNH"]
+    assert save(a, watchlist=keys, pinned=keys[1], focus=keys[-1]).is_success
+    assert save(other, language="en", days=250).json()["watchlist"] == keys
+    assert save(a, watchlist=keys[::-1]).json()["language"] == "en"
+    assert save(other, watchlist=keys + keys).status_code == 422
+    assert login("alice").get("/api/session").json()["prefs"]["watchlist"] == keys[::-1]
+    assert save(a, watchlist=[]).json()["pinned"] == ""
+    assert login("alice").get("/api/session").json()["prefs"]["watchlist"] == []
+    assert b.get("/api/session").json()["prefs"] == {}
+
+
+def test_platform_quote_age(site):
+    from server import live
+
+    _, login = site
+    a, ops = login("alice"), login("admin")
+    path = "/api/admin/quote-policy"
+    assert a.get("/api/live/status").json()["quoteAge"] == 30
+    assert a.put(path, json={"seconds": 10}).status_code == 403
+    for n in [0, 121, 5.2, True]:
+        assert ops.put(path, json={"seconds": n}).status_code == 422
+    assert ops.put(path, json={"seconds": 17}).is_success
+    assert a.get("/api/live/status").json()["quoteAge"] == 17
+    assert a.get("/api/home/quotes").json()["quoteAge"] == 17
+    assert ops.get("/api/admin/oanda").json()["quoteAge"] == 17
+    assert live.Feed().quote_age == 17

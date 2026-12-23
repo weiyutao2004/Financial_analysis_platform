@@ -343,26 +343,42 @@ def change_password(body: Password, request: Request, response: Response):
 
 
 class Preferences(Input):
-    etfs: list[str] = Field(default_factory=list, max_length=200)
+    watchlist: list[str] | None = Field(None, max_length=300)
+    focus: str = Field("", max_length=70)
+    pinned: str = Field("", max_length=70)
     etfPlan: str = Field("", max_length=8000)
     fxMode: Literal["blend", "history", "oanda"] = "blend"
     language: Literal["system", "zh", "en"] = "system"
-    watch: list[str] | None = Field(None, max_length=160)
-    cards: list[str] | None = Field(None, max_length=8)
-    days: Literal[30, 90, 365, 0] = 90
+    days: Literal[30, 90, 250, 365, 0] = 90
 
 
 @router.put("/preferences")
 def save_preferences(body: Preferences, request: Request):
-    if any(len(k) > 70 for k in (body.watch or []) + (body.cards or []) + body.etfs):
-        raise HTTPException(422, "无效偏好")
-    with store.engine.begin() as db:
-        db.execute(
-            update(users)
-            .where(users.c.uid == request.state.user)
-            .values(prefs=body.model_dump())
+    # A change of language or chart horizon must not replace another preference.
+    with auth_lock, store.engine.begin() as db:
+        owned = users.c.uid == request.state.user
+        prefs = db.scalar(select(users.c.prefs).where(owned).with_for_update())
+        value = Preferences.model_validate(
+            {**prefs, **body.model_dump(exclude_unset=True)}
         )
-    return body
+        keys = value.watchlist
+        if keys is not None:
+            if len(keys) != len(set(keys)) or any(
+                not k
+                or len(k) > 70
+                or not (
+                    k.startswith(("etf:", "credit:", "yield:", "fund:", "rate:"))
+                    or (len(k) == 7 and k[3] == "/")
+                )
+                for k in keys
+            ):
+                raise HTTPException(422, "自选项目无效或重复")
+            if value.focus not in keys:
+                value.focus = ""
+            if value.pinned not in keys:
+                value.pinned = ""
+        db.execute(update(users).where(owned).values(prefs=value.model_dump()))
+    return value
 
 
 @router.get("/admin/users")
@@ -571,6 +587,7 @@ def lifecycle(body, request, personal):
 
                     studio.suspend(db, uid)
                     event(db, "close", actor.uid, uid)
+                feed.ledger.cancel_owner(db, uid, time())
             feed.ledger.freeze(uid)
     return {"ok": True}
 
@@ -626,7 +643,11 @@ def purge(feed):
         for uid in due:
             ledgers = intraday.books
             owned = select(ledgers.c.id).where(ledgers.c.owner == uid)
-            for table in (intraday.deals, intraday.equity_minutes):
+            for table in (
+                intraday.deals,
+                intraday.equity_minutes,
+                intraday.journal.orders,
+            ):
                 db.execute(table.delete().where(table.c.book.in_(owned)))
             for table in (
                 ledgers,

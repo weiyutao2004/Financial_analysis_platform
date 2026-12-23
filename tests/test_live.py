@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import secrets
 from datetime import UTC, datetime
 
 import httpx
@@ -64,7 +65,13 @@ def create(c, **params):
 def send(c, action="long", version=1, status=200, ident=1, terms=None):
     resp = c.post(
         f"{URL}/accounts/{ident}",
-        json={"action": action, "version": version, **TERMS, **(terms or {})},
+        json={
+            "requestId": secrets.token_hex(8),
+            "action": action,
+            "version": version,
+            **TERMS,
+            **(terms or {}),
+        },
     )
     assert resp.status_code == status, resp.text
 
@@ -264,16 +271,20 @@ def test_stale_crossed_halted_and_lost_stream_never_fill(fixture):
     send(c)
     f.disconnect("中断")
     send(c, status=409)
-    tick(fixture, 6)
+    # No execution while disconnected. A delayed reconnection cannot fill an expired order.
+    tick(fixture, 6, active=False)
+    assert account(c)["pending"] and not account(c)["positions"]
+    tick(fixture, 10.1)
     assert not account(c)["positions"]
     send(c)
-    tick(fixture, 7, active=False)
-    assert not account(c)["pending"]
+    tick(fixture, 11, active=False)
+    assert account(c)["pending"]
     send(c, status=409)
-    tick(fixture, 8, 1.2, 1.1)
+    tick(fixture, 12, 1.2, 1.1)
     send(c, status=409)
-    tick(fixture, 9)
-    now[0] += 6
+    tick(fixture, 16)
+    assert not account(c)["pending"] and not account(c)["positions"]
+    now[0] += 31
     f.ingest(None)
     send(c, status=409)
     f.ingest(oanda.quote(row(now[0] + 10)))
@@ -511,3 +522,37 @@ def test_partial_close_fee_can_force_exit_on_same_quote(fixture):
     fills = c.get(URL + "/accounts/1/trades").json()
     assert [r["reason"] for r in fills] == ["强制平仓", "部分平仓"]
     assert fills[0]["end"] == fills[1]["end"]
+
+
+def test_account_wait_terms(fixture):
+    c, f, _ = fixture
+    for bad in [
+        {"waitSeconds": 0},
+        {"waitSeconds": 121},
+        {"waitMode": "market"},
+        {"waitSeconds": 1.1},
+    ]:
+        assert (
+            c.post(URL + "/accounts", json={"symbol": PAIR, **bad}).status_code == 422
+        )
+    create(c)
+    create(c, waitSeconds=7)
+    create(c, waitMode="next")
+    tick(fixture, 0)
+    for i in (1, 2, 3):
+        send(c, ident=i)
+    assert [f.ledger.pending[i]["until"] for i in (1, 2, 3)] == [
+        BASE + 5,
+        BASE + 7,
+        None,
+    ]
+    tick(fixture, 5)
+    assert not account(c)["positions"]
+    assert [
+        len(item["positions"]) for item in c.get(URL + "/status").json()["accounts"]
+    ] == [0, 1, 1]
+    f.ledger = intraday.Ledger()
+    assert [
+        item["config"]["waitSeconds"]
+        for item in c.get(URL + "/status").json()["accounts"]
+    ] == [5, 7, None]

@@ -7,6 +7,7 @@ import { Maintenance } from "./Maintenance";
 import { HistoryAdmin } from "./HistoryAdmin";
 import { Profiles, Invitations } from "./Members";
 type Config = {
+  quoteAge: number;
   configured: boolean;
   locked: boolean;
   connected: boolean;
@@ -14,6 +15,74 @@ type Config = {
   symbols: string;
   error: string;
 };
+function QuotePolicy({ seconds }: { seconds: number }) {
+  const [age, change] = useState(seconds);
+  const [saved, update] = useState(seconds);
+  const [busy, wait] = useState(false);
+  const [error, warn] = useState("");
+  async function save() {
+    wait(true);
+    warn("");
+    try {
+      const r = await api<{ seconds: number }>(
+        "admin/quote-policy",
+        { seconds: age },
+        "PUT",
+      );
+      update(r.seconds);
+    } catch (e) {
+      warn((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <Panel title="行情有效性">
+      <div className="tools">
+        <label>
+          {tr("报价有效期（秒）")}{" "}
+          <input
+            type="number"
+            min={1}
+            max={120}
+            step={1}
+            value={age || ""}
+            disabled={busy}
+            onChange={(e) => change(e.target.valueAsNumber)}
+          />
+        </label>
+        <button disabled={busy} onClick={() => change(30)}>
+          恢复默认
+        </button>
+        <button
+          disabled={
+            busy ||
+            age === saved ||
+            !Number.isInteger(age) ||
+            age < 1 ||
+            age > 120
+          }
+          className="primary"
+          onClick={save}
+        >
+          保存设置
+        </button>
+      </div>
+      <p role="status">
+        {tr("当前生效")} · {saved} {tr("秒")}
+      </p>
+      <p>
+        适用于全站实时行情及盘中估值，范围 1–120
+        秒。订单等待规则由投资者开户时选择。
+      </p>
+      {error && (
+        <p role="alert" className="warning">
+          {error}
+        </p>
+      )}
+    </Panel>
+  );
+}
 function Feed() {
   const [available, show] = useState<string[]>([]);
   const [config, set] = useState<Config>(),
@@ -193,6 +262,7 @@ function Feed() {
           </p>
         )}
       </Panel>
+      {config && <QuotePolicy seconds={config.quoteAge} />}
       <Panel title="行情共享">
         <p>
           {tr(
@@ -201,7 +271,7 @@ function Feed() {
         </p>
         <p>
           {tr(
-            "应用前会验证账户、品种、分钟线和报价流。休市心跳不代表可以交易。存在未平仓头寸时禁止取消相关品种。",
+            "应用前会验证账户、品种、分钟线和报价流。休市心跳不代表可以交易。有持仓或待成交订单时，不能移除依赖的品种。",
           )}
         </p>
       </Panel>

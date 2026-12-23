@@ -16,9 +16,9 @@ from sqlalchemy import (
     update,
 )
 
+from . import intraday_orders as journal
 from . import portfolio, store
 from .analytics import Input
-from .oanda import MAX_AGE
 from .spot import money
 
 books = Table(
@@ -71,14 +71,17 @@ class Setup(Input):
     symbol: str = Field(default="", pattern=SYMBOL)
     name: str = Field(default="", max_length=40)
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
-    initial: float = Field(default=100000, ge=100, le=1e9)
+    initial: float = Field(default=10000, ge=100, le=1e9)
     leverage: int = Field(100, ge=1, le=500, strict=True)
     lotSize: int = Field(100000, ge=1000, le=1000000, strict=True)
     fee: float = Field(default=0, ge=0, le=100000)
     financing: float = Field(default=0, ge=0, le=100)
+    waitMode: Literal["timed", "next"] = "timed"
+    waitSeconds: int = Field(5, strict=True, ge=1, le=120)
 
 
 class Order(Input):
+    requestId: str = Field(pattern=r"^[A-Za-z0-9_-]{8,80}$")
     action: Literal["long", "short", "close", "cancel"]
     stop: float = Field(0, ge=0, le=99)
     take: float = Field(0, ge=0, le=99)
@@ -148,6 +151,8 @@ def fill_close(a, order, quotes, day):
 
 def create(owner, cfg):
     data = cfg.model_dump()
+    if cfg.waitMode == "next":
+        data["waitSeconds"] = None
     data.update(
         kind="intraday",
         initial=money(cfg.initial),
@@ -181,10 +186,19 @@ class Ledger:
 
     def __init__(self):
         self.books = load()
-        self.pending = {}
         self.messages = {}
+        self.last_request = {}
         with store.engine.connect() as db:
             self.frozen = set(db.scalars(select(store.pauses.c.owner)))
+            self.pending = journal.active(db)
+        for ident in self.pending:
+            self.last_request[ident] = self.pending[ident]["requestId"]
+            self.messages[ident] = "等待下一笔有效双边报价"
+
+    def cancel_owner(self, db, uid, now):
+        for book, order in self.pending.items():
+            if self.books[book][0] == uid:
+                journal.finish(db, book, order, "cancelled", now, "账户已暂停")
 
     def freeze(self, uid):
         self.frozen.add(uid)
@@ -192,6 +206,7 @@ class Ledger:
             if owner == uid:
                 self.pending.pop(ident, None)
                 self.messages.pop(ident, None)
+                self.last_request.pop(ident, None)
 
     def drop(self, uid):
         self.freeze(uid)
@@ -216,10 +231,11 @@ class Ledger:
                 != 1
             ):
                 raise LookupError("模拟账户不存在")
-            for table in (deals, equity_minutes):
+            for table in (deals, equity_minutes, journal.orders):
                 db.execute(table.delete().where(table.c.book == ident))
         del self.books[ident]
         self.messages.pop(ident, None)
+        self.last_request.pop(ident, None)
         self.pending.pop(ident, None)
 
     def accounts(self, owner, quotes):
@@ -253,6 +269,7 @@ class Ledger:
                     "positions": ps,
                     "stale": any(p["stale"] for p in ps),
                     "order": order,
+                    "lastRequest": self.last_request.get(ident),
                     "pending": order["action"] if order else None,
                     "tradable": list(conversions),
                     "conversions": conversions,
@@ -268,15 +285,23 @@ class Ledger:
 
     def queue(self, owner, ident, cmd, now, quotes):
         a = self.require(owner, ident)
+        old = journal.receipt(owner, ident, cmd)
+        if cmd.action == "cancel":
+            if old and old["state"] == "cancelled":
+                return old
+            if not old or old["state"] != "pending":
+                raise ValueError("该订单已结束或不存在")
+            with store.engine.begin() as db:
+                result = journal.finish(db, ident, old, "cancelled", now, "指令已撤销")
+            self.pending.pop(ident, None)
+            self.messages[ident] = result["reason"]
+            return result
+        if old:
+            return old
         if a["version"] != cmd.version:
             raise ValueError("持仓已变化，请重新确认")
         if cmd.side is not None and cmd.action != "close":
             raise ValueError("仅按方向平仓时指定方向")
-        if cmd.action == "cancel":
-            if not self.pending.pop(ident, None):
-                raise ValueError("没有待成交指令")
-            self.messages[ident] = "指令已撤销"
-            return
         if ident in self.pending:
             raise ValueError("已有指令正在等待报价")
         symbol = cmd.symbol or a["config"]["symbol"]
@@ -298,36 +323,54 @@ class Ledger:
                 raise ValueError("部分持仓估值已过期，暂停开仓")
         if not portfolio.convertible(symbol, a["config"]["currency"], quotes):
             raise ValueError("缺少新鲜报价或结算汇率")
-        self.pending[ident] = {
+        order = {
             **cmd.model_dump(),
+            "state": "pending",
+            "mode": a["config"]["waitMode"],
+            "quoteAfter": max(now, quotes[symbol]["ts"]),
             "symbol": symbol,
             "ticket": ticket,
             "after": now,
-            "until": now + MAX_AGE,
+            "until": now + a["config"]["waitSeconds"]
+            if a["config"]["waitMode"] == "timed"
+            else None,
         }
+        journal.submit(owner, ident, cmd, order)
+        self.pending[ident] = order
+        self.last_request[ident] = cmd.requestId
         self.messages[ident] = "等待下一笔有效双边报价"
-
-    def cancel(self, symbol, reason):
-        for ident, order in list(self.pending.items()):
-            if not symbol or order["symbol"] == symbol:
-                self.pending.pop(ident)
-                self.messages[ident] = reason
+        return order
 
     def expire(self, now):
-        for ident, o in list(self.pending.items()):
-            if now > o["until"]:
-                self.pending.pop(ident)
-                self.messages[ident] = "等待报价超时，指令已取消"
+        due = {
+            i: o
+            for i, o in self.pending.items()
+            if o["until"] is not None and now >= o["until"]
+        }
+        if not due:
+            return
+        reason = "等待报价超时，指令已取消"
+        with store.engine.begin() as db:
+            for ident, o in due.items():
+                journal.finish(db, ident, o, "expired", now, reason)
+        for ident in due:
+            self.pending.pop(ident)
+            self.messages[ident] = reason
 
     def on_price(self, q, now, gap, quotes):
         self.expire(now)
         updates = {}
         notes = {}
+        completed = {}
         for ident, (owner, old) in self.books.items():
             if owner in self.frozen:
                 continue
             order = self.pending.get(ident)
-            fill = order and order["symbol"] == q["symbol"] and order["after"] < q["ts"]
+            fill = (
+                order
+                and order["symbol"] == q["symbol"]
+                and order["quoteAfter"] < q["ts"]
+            )
             if not old["positions"] and not fill:
                 continue
             a = deepcopy(old)
@@ -335,29 +378,54 @@ class Ledger:
             rows = portfolio.risk(a, quotes, day, q["symbol"], gap)
             if rows:
                 notes[ident] = rows[-1]["reason"]
-            elif fill:
+                if order:
+                    completed[ident] = ("cancelled", "风控优先 · " + notes[ident], None)
+            elif (
+                fill
+                and portfolio.convertible(q["symbol"], a["config"]["currency"], quotes)
+                and (
+                    order["action"] == "close"
+                    or not any(p["stale"] for p in a["positions"])
+                )
+            ):
+                # Missing conversion legs are transient. Never execute using an old
+                # instrument tick when only a conversion pair changes.
                 try:
-                    if not portfolio.convertible(
-                        q["symbol"], a["config"]["currency"], quotes
-                    ):
-                        raise ValueError("缺少可用的结算汇率")
+                    if order["version"] != a["version"]:
+                        raise ValueError("持仓已变化，请重新确认")
                     if order["action"] == "close":
                         a, rows, notes[ident] = fill_close(a, order, quotes, day)
+                        price = rows[0]["exit"]
                     else:
-                        if any(p.get("stale") for p in a["positions"]):
-                            raise ValueError("部分持仓估值已过期，暂停开仓")
                         p = portfolio.enter(a, order, quotes, day)
+                        price = p["price"]
                         notes[ident] = "做多已成交" if p["side"] == 1 else "做空已成交"
+                    completed[ident] = (
+                        "filled",
+                        notes[ident],
+                        {
+                            "price": price,
+                            "ts": q["ts"],
+                            "bid": q["bid"],
+                            "ask": q["ask"],
+                        },
+                    )
                 except ValueError as e:
                     notes[ident] = str(e)
-                    if not old["positions"]:
-                        continue
+                    completed[ident] = ("rejected", str(e), None)
+            if not old["positions"] and not a["positions"]:
+                continue
             a["day"] = day
             if not any(p.get("stale") for p in a["positions"]):
                 portfolio.record(a)
             updates[ident] = (owner, a, rows)
-        if updates:
+        # Release the slot in the same commit as the ledger and executions.
+        if updates or completed:
             with store.engine.begin() as db:
+                for ident, (state, reason, fill_info) in completed.items():
+                    journal.finish(
+                        db, ident, self.pending[ident], state, now, reason, fill_info
+                    )
                 for ident, (_, a, rows) in updates.items():
                     prev = self.books[ident][1]
                     if (
@@ -379,6 +447,6 @@ class Ledger:
                     )
             for ident, (owner, a, _) in updates.items():
                 self.books[ident] = owner, a
-        for ident, note in notes.items():
+        for ident in completed:
             self.pending.pop(ident, None)
-            self.messages[ident] = note
+        self.messages.update(notes)

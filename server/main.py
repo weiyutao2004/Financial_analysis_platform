@@ -65,6 +65,19 @@ async def expire_sessions():
             )
 
 
+async def expire_orders(feed):
+    # A timeout also counts down during a provider outage with no clients online.
+    while True:
+        await asyncio.sleep(0.25)
+        if feed.ledger.pending:
+            try:
+                await asyncio.to_thread(feed.expire_orders)
+            except Exception:
+                logging.getLogger(__name__).exception(
+                    "FX order expiry failed. Retrying."
+                )
+
+
 @asynccontextmanager
 async def lifespan(app):
     store.initialize()
@@ -82,11 +95,13 @@ async def lifespan(app):
     app.state.studio = studio.Worker()
     app.state.studio.start()
     sweep = asyncio.create_task(expire_sessions())
+    deadlines = asyncio.create_task(expire_orders(app.state.feed))
     try:
         yield
     finally:
         sweep.cancel()
-        await asyncio.gather(sweep, return_exceptions=True)
+        deadlines.cancel()
+        await asyncio.gather(sweep, deadlines, return_exceptions=True)
         await app.state.studio.stop()
         await app.state.etf.stop()
         await app.state.dashboard.stop()

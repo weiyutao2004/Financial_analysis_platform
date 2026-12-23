@@ -25,6 +25,14 @@ minutes = Table(
 )
 
 
+quote_policy = Table(
+    "fx_quote_policy",
+    store.schema,
+    Column("id", Integer, primary_key=True),
+    Column("seconds", Integer, nullable=False),
+)
+
+
 def read_bars(symbol):
     with store.engine.connect() as db:
         data = db.scalars(
@@ -76,7 +84,13 @@ def update_bar(bar, q):
 class Feed:
     def __init__(self):
         self.lock = threading.RLock()
+        with store.engine.connect() as db:
+            self.quote_age = (
+                db.scalar(select(quote_policy.c.seconds).where(quote_policy.c.id == 1))
+                or 30
+            )
         self.ledger = intraday.Ledger()
+        self.ledger.expire(time())
         self.error = ""
         try:
             self.cfg = oanda.settings()
@@ -124,7 +138,11 @@ class Feed:
             self.error = error
             self.ready.clear()
             self.last_message = 0
-            self.ledger.cancel(None, "行情中断，指令已取消")
+            self.ledger.expire(time())
+
+    def expire_orders(self):
+        with self.lock:
+            self.ledger.expire(time())
 
     def refresh(self, symbol, bars):
         # Provider-completed candles replace sampled live ones. Never replay
@@ -149,6 +167,19 @@ class Feed:
             for stamp in sorted(data)[: -oanda.WINDOW]:
                 data.pop(stamp)
 
+    def set_quote_age(self, seconds):
+        with self.lock:
+            with store.engine.begin() as db:
+                stmt = (
+                    pg_insert if db.dialect.name == "postgresql" else sqlite_insert
+                )(quote_policy)
+                db.execute(
+                    stmt.values(id=1, seconds=seconds).on_conflict_do_update(
+                        index_elements=["id"], set_={"seconds": seconds}
+                    )
+                )
+            self.quote_age = seconds
+
     def prices_ok(self, symbol, now):
         q = self.quotes.get(symbol)
         return bool(
@@ -156,7 +187,7 @@ class Feed:
             and symbol in self.ready
             and now - self.last_message <= 12
             and q["active"]
-            and -0.5 <= now - q["ts"] <= oanda.MAX_AGE
+            and -0.5 <= now - q["ts"] <= self.quote_age
         )
 
     def ingest(self, q, now=None, stream=True):
@@ -164,6 +195,8 @@ class Feed:
             now = time() if now is None else now
             self.ledger.expire(now)
             if stream:
+                if now - self.last_message > 12:
+                    self.ready.clear()
                 self.last_message = now
                 self.error = ""
             if not q:
@@ -175,17 +208,15 @@ class Feed:
             if q["ts"] > now + 0.5:
                 self.ready.discard(s)
                 self.error = "服务器时钟或报价时间异常，请检查时间同步"
-                self.ledger.cancel(s, "服务器时钟或报价时间异常，指令已取消")
                 return
-            if not stream or not q["active"] or now - q["ts"] > oanda.MAX_AGE:
+            if not stream or not q["active"] or now - q["ts"] > self.quote_age:
                 self.quotes[s] = q
                 self.ready.discard(s)
-                self.ledger.cancel(s, "休市或报价失效，指令已取消")
                 return
             if prev and prev["ts"] == q["ts"] and s in self.ready:
                 return
             gap = (
-                s not in self.ready or not prev or q["ts"] - prev["ts"] > oanda.MAX_AGE
+                s not in self.ready or not prev or q["ts"] - prev["ts"] > self.quote_age
             )
             data = self.bars[s]
             stamp = int(q["ts"] // 60) * 60
@@ -232,6 +263,7 @@ class Feed:
                     else "仅读取本机缓存，等待 OANDA 账户和品种验证",
                 }
             return {
+                "quoteAge": self.quote_age,
                 "configured": bool(self.cfg),
                 "connected": bool(self.last_message and now - self.last_message <= 12),
                 "error": self.error,
@@ -251,7 +283,7 @@ class Feed:
             self.ledger.require(owner, ident)
             now = time()
             self.ledger.expire(now)
-            self.ledger.queue(owner, ident, cmd, now, self.fresh(now))
+            return self.ledger.queue(owner, ident, cmd, now, self.fresh(now))
 
     async def backfill(self, api):
         deep = set(api.pairs)
@@ -340,12 +372,25 @@ def remove(ident: int, version: int, request: Request):
 @router.post("/accounts/{ident}")
 def place(ident: int, cmd: intraday.Order, request: Request):
     try:
-        request.app.state.feed.place(request.state.user, ident, cmd)
+        order = request.app.state.feed.place(request.state.user, ident, cmd)
     except LookupError as e:
         raise HTTPException(404, "找不到模拟账户") from e
     except ValueError as e:
         raise HTTPException(409, str(e)) from e
-    return {"queued": True}
+    return {"queued": order["state"] == "pending", "order": order}
+
+
+@router.get("/accounts/{ident}/orders")
+def order_log(ident: int, request: Request):
+    feed = request.app.state.feed
+    uid = request.state.user
+    with feed.lock:
+        try:
+            feed.ledger.require(uid, ident)
+        except LookupError as e:
+            raise HTTPException(404, "找不到模拟账户") from e
+        feed.ledger.expire(time())
+        return intraday.journal.recent(uid, ident)
 
 
 @router.get("/accounts/{ident}/trades")

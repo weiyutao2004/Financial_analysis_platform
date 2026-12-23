@@ -65,6 +65,18 @@ type Position = Terms & {
   entryBid: number;
   entryAsk: number;
 };
+type FxOrder = {
+  requestId: string;
+  symbol: string;
+  action: "long" | "short" | "close";
+  lots: number;
+  after: number;
+  until: number | null;
+  state: "pending" | "filled" | "expired" | "cancelled" | "rejected";
+  finished?: number;
+  reason?: string;
+  fill?: { price: number; ts: number };
+};
 type Account = {
   id: number;
   config: {
@@ -76,12 +88,15 @@ type Account = {
     fee: number;
     financing: number;
     initial: number;
+    waitMode: "timed" | "next";
+    waitSeconds: number | null;
   };
   positions: Position[];
   stale: boolean;
   conversions: Record<string, number>;
   tradable: string[];
-  order?: { symbol: string; action: string };
+  order?: FxOrder;
+  lastRequest?: string;
   equity: number;
   balance: number;
   floatPnl: number;
@@ -110,6 +125,7 @@ type Deal = Position & {
   financing: number;
 };
 type State = {
+  quoteAge: number;
   configured: boolean;
   connected: boolean;
   error: string;
@@ -487,7 +503,153 @@ function MarketChart({
   );
 }
 
+// Keep the same id when the server might have committed before a lost response.
+function useSubmitOrder() {
+  const outstanding = useRef(new Map<string, string>());
+  return async (
+    a: Account,
+    command: { action: string; [key: string]: unknown },
+  ) => {
+    const key = JSON.stringify([a.id, a.version, command]);
+    const requestId =
+      command.action === "cancel"
+        ? a.order?.requestId
+        : (outstanding.current.get(key) ??
+          Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) =>
+            n.toString(16).padStart(8, "0"),
+          ).join(""));
+    if (!requestId) return;
+    outstanding.current.set(key, requestId);
+    const response = await api<{ order: FxOrder }>("live/accounts/" + a.id, {
+      ...command,
+      version: a.version,
+      requestId,
+    });
+    outstanding.current.delete(key);
+    return response.order;
+  };
+}
+
+function orderClock(o: FxOrder, now: number) {
+  if (o.until != null)
+    return tr("剩余") + " " + Math.max(0, Math.ceil(o.until - now)) + " s";
+  return tr("已等待") + " " + Math.max(0, Math.floor(now - o.after)) + " s";
+}
+
+function Orders({ a, now }: { a: Account; now: number }) {
+  const [rows, set] = useState<FxOrder[]>([]),
+    [busy, wait] = useState(false),
+    [error, warn] = useState("");
+  const send = useSubmitOrder();
+  useEffect(() => {
+    const controller = new AbortController();
+    let retry: number | undefined;
+    async function load() {
+      try {
+        const data = await api<FxOrder[]>(
+          "live/accounts/" + a.id + "/orders",
+          undefined,
+          "GET",
+          controller.signal,
+        );
+        if (!controller.signal.aborted) {
+          set(data);
+          warn("");
+        }
+      } catch (e) {
+        if (!controller.signal.aborted) {
+          warn((e as Error).message);
+          retry = window.setTimeout(load, 5000);
+        }
+      }
+    }
+    void load();
+    return () => {
+      clearTimeout(retry);
+      controller.abort();
+    };
+  }, [a.id, a.order?.requestId, a.lastRequest]);
+  async function cancel() {
+    wait(true);
+    warn("");
+    try {
+      await send(a, { action: "cancel" });
+    } catch (e) {
+      warn((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
+  const list = [
+    ...(a.order ? [a.order] : []),
+    ...rows.filter(
+      (o) => o.state !== "pending" && o.requestId !== a.order?.requestId,
+    ),
+  ];
+  const labels = {
+    pending: "待成交",
+    filled: "已成交",
+    expired: "已超时",
+    cancelled: "已取消",
+    rejected: "已拒绝",
+  };
+  return (
+    <>
+      {error && <p className="warning">{error}</p>}
+      <table className="fx-positions">
+        <thead>
+          <tr>
+            {[
+              "品种",
+              "方向",
+              "手数",
+              "提交时间 UTC",
+              "等待方式",
+              "状态",
+              "成交价",
+              "操作 / 原因",
+            ].map((k) => (
+              <th key={k}>{tr(k)}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((o) => (
+            <tr key={o.requestId} title={o.requestId}>
+              <td>{pairName(o.symbol)}</td>
+              <td>
+                {tr({ long: "买入", short: "卖出", close: "平仓" }[o.action])}
+              </td>
+              <td>{fmt(o.lots)}</td>
+              <td>{clock(o.after)}</td>
+              <td>
+                {o.until == null ? tr("持续等待") : o.until - o.after + " s"}
+              </td>
+              <td>
+                {tr(labels[o.state])}{" "}
+                {o.state === "pending" && orderClock(o, now)}
+              </td>
+              <td>{o.fill ? fmt(o.fill.price, 5) : "—"}</td>
+              <td>
+                {o.state === "pending" ? (
+                  <button disabled={busy} onClick={cancel}>
+                    撤单
+                  </button>
+                ) : (
+                  tr(o.reason ?? "—")
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {!list.length && <p className="muted">暂无订单</p>}
+    </>
+  );
+}
+
 function Create({
+  quoteAge,
   symbol,
   currencies,
   close,
@@ -495,6 +657,7 @@ function Create({
 }: {
   symbol: string;
   currencies: string[];
+  quoteAge: number;
   close: () => void;
   created: (n: number) => void;
 }) {
@@ -502,6 +665,8 @@ function Create({
     name: "",
     currency: currencies.includes("USD") ? "USD" : symbol.slice(4),
     initial: 10000,
+    waitMode: "timed",
+    waitSeconds: 5,
     leverage: 100,
     lotSize: 100000,
     fee: 0,
@@ -571,6 +736,45 @@ function Create({
           value={cfg.lotSize}
           onChange={(lotSize) => set({ ...cfg, lotSize })}
         />
+        <fieldset className="fx-wait-mode">
+          <legend>订单执行</legend>
+          <label>
+            <input
+              type="radio"
+              name="waitMode"
+              checked={cfg.waitMode === "timed"}
+              onChange={() => set({ ...cfg, waitMode: "timed" })}
+            />
+            限时等待成交
+          </label>
+          {cfg.waitMode === "timed" && (
+            <Field
+              title="超时撤单（秒）"
+              min={1}
+              max={120}
+              step="1"
+              value={cfg.waitSeconds}
+              onChange={(waitSeconds) => set({ ...cfg, waitSeconds })}
+            />
+          )}
+          <label>
+            <input
+              type="radio"
+              name="waitMode"
+              checked={cfg.waitMode === "next"}
+              onChange={() => set({ ...cfg, waitMode: "next", waitSeconds: 5 })}
+            />
+            持续等待下一笔有效报价
+          </label>
+          {cfg.waitMode === "next" && (
+            <small>
+              断线、重启及休市后继续等待，恢复交易时可能跳空。成交前可手动撤单。
+            </small>
+          )}
+          <small>
+            {tr("平台报价有效期")} · {quoteAge} {tr("秒")}
+          </small>
+        </fieldset>
         <details>
           <summary>费用设置</summary>
           <Field
@@ -628,6 +832,7 @@ function Ticket({
   available: boolean;
   create: () => void;
 }) {
+  const send = useSubmitOrder();
   const [lots, size] = useState(0.1),
     [stop, loss] = useState(0),
     [take, profit] = useState(0);
@@ -662,8 +867,7 @@ function Ticket({
     wait(true);
     fail("");
     try {
-      await api("live/accounts/" + a.id, {
-        version: a.version,
+      await send(a, {
         symbol,
         action,
         ...(action === "cancel" ? {} : { lots, stop, take }),
@@ -793,6 +997,7 @@ function Holdings({
     [part, set] = useState(0),
     [busy, wait] = useState(false),
     [error, fail] = useState("");
+  const send = useSubmitOrder();
   const groups = liveGroups(a.positions);
   const group =
     target?.version === a.version
@@ -810,8 +1015,7 @@ function Holdings({
     wait(true);
     fail("");
     try {
-      await api("live/accounts/" + a.id, {
-        version: a.version,
+      await send(a, {
         action: "close",
         symbol: cur.symbol,
         ...(leg ? { ticket: leg.ticket } : { side: cur.side }),
@@ -1371,6 +1575,7 @@ export function LiveDesk({ initial }: { initial?: number }) {
       </div>
       {opening && eligible.length > 0 && (
         <Create
+          quoteAge={s!.quoteAge}
           symbol={eligible.includes(symbol) ? symbol : eligible[0]}
           currencies={currencies}
           close={() => open(false)}
@@ -1392,6 +1597,16 @@ export function LiveDesk({ initial }: { initial?: number }) {
                 <p>
                   每手 {fmt(a.config.lotSize, 0)} 单位基础货币 · 初始保证金率{" "}
                   {fmt(100 / a.config.leverage, 3)}%
+                </p>
+                <p>
+                  {tr("平台报价有效期")} {s?.quoteAge} {tr("秒")} ·{" "}
+                  {a.config.waitMode === "next"
+                    ? tr("持续等待下一笔有效报价")
+                    : tr("限时等待成交") +
+                      " " +
+                      a.config.waitSeconds +
+                      " " +
+                      tr("秒")}
                 </p>
                 <p>
                   单边每笔费用 {fmt(a.config.fee)} · 年持仓费{" "}
@@ -1417,6 +1632,11 @@ export function LiveDesk({ initial }: { initial?: number }) {
       {!p ? (
         <div className="fx-empty">
           {s && !s.configured ? <Guide /> : issue || status}
+          {a && (
+            <div className="fx-bottom" key={a.id}>
+              <Orders a={a} now={s!.time} />
+            </div>
+          )}
         </div>
       ) : (
         <>
@@ -1470,16 +1690,20 @@ export function LiveDesk({ initial }: { initial?: number }) {
             <>
               <div className="hc-row fx-tabs">
                 <Tabs
-                  options={["持仓", "成交记录", "权益曲线", "日志"]}
+                  options={["持仓", "当前订单", "成交记录", "权益曲线", "日志"]}
                   value={panel}
                   onChange={choose}
                 />
                 <small className="hc-end" role="status">
-                  {a.stale
-                    ? "持仓估值已过期"
-                    : a.message ||
-                      issue ||
-                      positionCount(a.positions) + " 个持仓"}
+                  {a.order
+                    ? pairName(a.order.symbol) +
+                      " · " +
+                      orderClock(a.order, s!.time)
+                    : a.stale
+                      ? "持仓估值已过期"
+                      : a.message ||
+                        issue ||
+                        positionCount(a.positions) + " 个持仓"}
                 </small>
               </div>
               <div className="fx-bottom" key={a.id}>
@@ -1489,6 +1713,8 @@ export function LiveDesk({ initial }: { initial?: number }) {
                     pick={pick}
                     connected={connected && !!s?.connected}
                   />
+                ) : panel === "当前订单" ? (
+                  <Orders a={a} now={s!.time} />
                 ) : panel === "成交记录" ? (
                   <Fills a={a} digits={p.digits} />
                 ) : panel === "权益曲线" ? (
@@ -1510,18 +1736,15 @@ export function LiveDesk({ initial }: { initial?: number }) {
               </div>
               <div className="fx-summary">
                 <span>
-                  余额 {ccy}　<b>{fmt(a.balance)}</b>
+                  权益 {ccy}　<b>{fmt(a.equity)}</b>
                 </span>
-                <span>
-                  权益　<b>{fmt(a.equity)}</b>
-                </span>
+                <span>浮动盈亏　{money(a.floatPnl)}</span>
                 <span>
                   已用保证金　<b>{fmt(a.margin)}</b>
                 </span>
                 <span>
                   可用保证金　<b>{fmt(a.free)}</b>
                 </span>
-                <span>浮动盈亏　{money(a.floatPnl)}</span>
                 <span className="hc-end">
                   {a.stale ? (
                     "估值过期"

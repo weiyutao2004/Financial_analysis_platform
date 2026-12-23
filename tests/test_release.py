@@ -1,6 +1,7 @@
 """Release exercises. Only synthetic quotes and disposable databases."""
 
 import json
+import secrets
 from copy import deepcopy
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -109,6 +110,9 @@ def state(c):
 
 def order(c, action, symbol, version=1, expected=200, ident=1, **kw):
     data = {
+        "requestId": state(c)["order"]["requestId"]
+        if action == "cancel"
+        else secrets.token_hex(8),
         "symbol": symbol,
         "action": action,
         "version": version,
@@ -178,7 +182,7 @@ def test_cross_rates_missing_routes_and_stale_legs(site, monkeypatch):
     order(a, "short", "EUR_USD", 2, lots=0.2)
     tick("EUR_USD", 1.1, 1.1002)
     assert len(state(a)["positions"]) == 1 and "保证金" in state(a)["message"]
-    tick("EUR_GBP", 0.86, 0.8602, 6)
+    tick("EUR_GBP", 0.86, 0.8602, 31)
     assert state(a)["stale"]
     tick("USD_JPY", 151, 151.1)
     order(a, "long", "USD_JPY", 2, 409, lots=0.01)
@@ -208,7 +212,7 @@ def test_closure_purge_restore_and_name_reuse(site, monkeypatch):
     f = host.app.state.feed
     a, b, ops, other = map(new, ["alice", "bob", "admin", "alice"])
     tick = prices(f, monkeypatch)
-    assert book(a) == 1 and book(b) == 2
+    assert book(a, initial=100000) == 1 and book(b, initial=100000) == 2
     order(a, "long", "EUR_USD")
     order(b, "long", "EUR_USD", ident=2)
     tick("EUR_USD", 1.1, 1.1002)
@@ -487,7 +491,7 @@ def test_fixed_multi_pair_stopout_waits_for_fresh_marks_across_restart(
     tick("EUR_USD", 1.001, 1.001)
     s = state(a)
     assert s["equity"] == 10 and s["free"] < 0 and len(s["positions"]) == 2
-    tick("EUR_USD", 0.99, 0.99, 6)
+    tick("EUR_USD", 0.99, 0.99, 31)
     assert state(a)["stale"] and state(a)["trades"] == 0
     feed.ledger = intraday.Ledger()
     tick("GBP_USD", 1.25, 1.25)
@@ -503,7 +507,7 @@ def test_partial_lots_no_dust_and_persisted_ticket(site, monkeypatch):
     a, b = new("alice"), new("bob")
     feed = host.app.state.feed
     tick = prices(feed, monkeypatch)
-    book(a, lotSize=20000, leverage=20, fee=2)
+    book(a, initial=100000, lotSize=20000, leverage=20, fee=2)
     order(a, "short", "EUR_USD", lots=0.31)
     tick("EUR_USD", 1.1, 1.1002)
     before = state(a)
@@ -551,7 +555,7 @@ def test_live_delete_with_open_ticket_pending_order_and_history(site, monkeypatc
     a, b, admin = map(new, ["alice", "bob", "admin"])
     feed = host.app.state.feed
     tick = prices(feed, monkeypatch)
-    assert book(a) == 1 and book(b) == 2
+    assert book(a, initial=100000) == 1 and book(b, initial=100000) == 2
     order(b, "short", "EUR_USD", ident=2)
     order(a, "long", "EUR_USD")
     tick("EUR_USD", 1.1, 1.1002)
@@ -582,22 +586,22 @@ def test_live_delete_with_open_ticket_pending_order_and_history(site, monkeypatc
     assert state(a)["trades"] == 0
 
 
-def test_fresh_install_refuses_to_modify_incompatible_database(tmp_path, monkeypatch):
+@pytest.mark.parametrize("old", ["user_invites", "intraday_accounts"])
+def test_fresh_install_refuses_to_modify_incompatible_database(
+    tmp_path, monkeypatch, old
+):
     from sqlalchemy import create_engine, inspect
 
     db = create_engine("sqlite:///" + str(tmp_path / "incompatible.db"))
     monkeypatch.setattr(store, "engine", db)
     with db.begin() as conn:
-        conn.exec_driver_sql("CREATE TABLE user_invites (code TEXT)")
-        conn.exec_driver_sql("INSERT INTO user_invites VALUES ('untouched')")
+        conn.exec_driver_sql(f"CREATE TABLE {old} (code TEXT)")
+        conn.exec_driver_sql(f"INSERT INTO {old} VALUES ('untouched')")
     with pytest.raises(RuntimeError, match="空数据库"):
         store.initialize()
-    assert inspect(db).get_table_names() == ["user_invites"]
+    assert inspect(db).get_table_names() == [old]
     with db.connect() as conn:
-        assert (
-            conn.exec_driver_sql("SELECT code FROM user_invites").scalar()
-            == "untouched"
-        )
+        assert conn.exec_driver_sql(f"SELECT code FROM {old}").scalar() == "untouched"
 
 
 def test_close_by_direction_fifo_with_hedge_and_restart(site, monkeypatch):
@@ -605,7 +609,7 @@ def test_close_by_direction_fifo_with_hedge_and_restart(site, monkeypatch):
     alice, bob = new("alice"), new("bob")
     feed = host.app.state.feed
     tick = prices(feed, monkeypatch)
-    book(alice, lotSize=10000, fee=1)
+    book(alice, initial=100000, lotSize=10000, fee=1)
     for version, (action, pair, lots, bid) in enumerate(
         [
             ("long", "EUR_USD", 0.1, 1.0998),
@@ -663,7 +667,7 @@ def test_direction_close_is_atomic_on_failed_split(site, monkeypatch):
     alice = new("alice")
     feed = host.app.state.feed
     tick = prices(feed, monkeypatch)
-    book(alice, lotSize=1000, leverage=500)
+    book(alice, initial=100000, lotSize=1000, leverage=500)
     for version in (1, 2):
         order(alice, "long", "EUR_USD", version, lots=0.02)
         tick("EUR_USD", 0.2498, 0.25)

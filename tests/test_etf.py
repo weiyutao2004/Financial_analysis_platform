@@ -327,7 +327,7 @@ def test_incremental_outage_versions_access_and_isolation(site, monkeypatch):
     fail = refresh()
     assert fail["errors"] and fail["quotes"] == two["quotes"]
     assert store.versions() == versions
-    payload = {"etfs": [A], "etfPlan": "personal-only"}
+    payload = {"watchlist": ["etf:" + A], "etfPlan": "personal-only"}
     assert alice.put("/api/preferences", json=payload).is_success
     assert "personal-only" not in bob.get("/api/session").text
     assert "personal-only" not in ops.get(base).text

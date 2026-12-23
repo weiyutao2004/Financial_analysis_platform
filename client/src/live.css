@@ -518,3 +518,25 @@
     min-width: 0;
   }
 }
+.fx-wait-mode {
+  display: grid;
+  gap: 10px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  padding: 12px;
+  margin: 0;
+}
+.fx-wait-mode legend {
+  font-weight: 600;
+}
+.fx-wait-mode label:has(input[type="radio"]) {
+  justify-content: flex-start;
+  cursor: pointer;
+}
+.fx-wait-mode input[type="radio"] {
+  width: auto;
+  accent-color: var(--teal);
+}
+.fx-summary > span:first-child b {
+  font-size: 16px;
+}
