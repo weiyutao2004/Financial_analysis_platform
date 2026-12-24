@@ -11,7 +11,6 @@ import {
   productOptions,
 } from "./EtfShared";
 import {
-  base,
   costs,
   costNames,
   Numbers,
@@ -110,7 +109,7 @@ export function EtfPaper({ mode, initial, project, remember }: PaperProps) {
     const t = setInterval(() => set((v) => v + 1), 30000);
     return () => clearInterval(t);
   }, [scheduled.value?.active]);
-  const data = useGet<Data>(base + "datasets", rev),
+  const data = useGet<Omit<Data, "extended">>(path + "/datasets", rev),
     acc = useGet<Account>(key ? path + "/" + key : "", rev);
   function change(n: number) {
     choose(n);
@@ -206,7 +205,7 @@ function Create({
   busy,
   mode,
 }: FormProps & {
-  obj: Data;
+  obj: Omit<Data, "extended">;
   mode: string;
 }) {
   const codes = Object.keys(obj.quotes);
@@ -592,7 +591,7 @@ function Schedule({
   project: PaperProps["project"];
 }) {
   const access = useGet<Access>("studio/access").value,
-    versions = useGet<Revision[]>("studio");
+    versions = useGet<Revision[]>(access?.research ? "studio" : "");
   const [cfg, change] = useState<Setup>(
     d.config ?? {
       mode: "observe",
@@ -628,6 +627,7 @@ function Schedule({
       lock(false);
     }
   }
+  if (!access?.research && !d.active) return null;
   const risk = {
     limit: "单只上限 %",
     reserve: "预留现金 %",

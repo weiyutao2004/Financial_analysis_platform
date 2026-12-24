@@ -50,6 +50,7 @@ ACTIVE = ("queued", "running", "locked", "testing")
 
 
 class Rights(Input):
+    research: bool = False
     local: bool = False
     python: bool = False
     observe: bool = False
@@ -72,16 +73,35 @@ def rights(db, uid):
             select(accounts.users.c.role).where(accounts.users.c.uid == uid)
         )
         if role == "both" and not accounts.PUBLIC:
-            return Rights(local=True, python=True, observe=True, auto=True)
+            return Rights(
+                research=True, local=True, python=True, observe=True, auto=True
+            )
         if role in ("admin", "both"):
-            return Rights(python=True)
-    return Rights.model_validate(value or {})
+            return Rights(research=True, python=True)
+    return personal_rights(value)
+
+
+def personal_rights(value):
+    policy = Rights.model_validate(value or {})
+    if not value or "research" not in value:
+        policy.research = any(
+            (policy.python, policy.local, policy.auto, policy.observe)
+        )
+    return policy
+
+
+def effective(db, uid):
+    cfg = rights(db, uid)
+    if not cfg.research or (cfg.expires and cfg.expires <= time()):
+        return Rights(expires=cfg.expires)
+    return cfg
 
 
 def require(db, uid, *flags):
     cfg = rights(db, uid)
     if (
-        not all(getattr(cfg, k) for k in flags)
+        not cfg.research
+        or not all(getattr(cfg, k) for k in flags)
         or (cfg.expires and cfg.expires <= time())
         or db.scalar(select(store.pauses.c.owner).where(store.pauses.c.owner == uid))
     ):
@@ -91,40 +111,65 @@ def require(db, uid, *flags):
     return cfg
 
 
+def gate(request: Request):
+    """Runs after cookie or bearer authentication, including read-only API requests."""
+    path = request.scope["path"].rstrip("/")
+    if path.startswith("/api/admin/") or path == "/api/studio/access":
+        return
+    with store.engine.connect() as db:
+        require(db, request.state.user)
+
+
 @router.get("/studio/access")
 def access(request: Request):
+    from . import enrollment
+
     with store.engine.connect() as db:
         return {
-            **rights(db, request.state.user).model_dump(),
+            **effective(db, request.state.user).model_dump(),
+            "application": enrollment.status(db, request.state.user),
             "runtime": runner.available(),
         }
 
 
 @router.get("/admin/strategy")
 def permissions():
+    from . import enrollment
+
+    active = (
+        select(versions.c.owner, func.count().label("count"))
+        .where(versions.c.status.in_(ACTIVE))
+        .group_by(versions.c.owner)
+        .subquery()
+    )
+    u = accounts.users
+    query = (
+        select(
+            u.c.login,
+            u.c.created,
+            enrollment.origins.c.method,
+            grants.c.settings,
+            active.c.count,
+        )
+        .select_from(u)
+        .outerjoin(enrollment.origins, enrollment.origins.c.owner == u.c.uid)
+        .outerjoin(grants, grants.c.owner == u.c.uid)
+        .outerjoin(active, active.c.owner == u.c.uid)
+        .where(u.c.role == "user", u.c.uid.not_in(select(store.pauses.c.owner)))
+        .order_by(u.c.login)
+    )
     with store.engine.connect() as db:
         return {
             "runtime": runner.available(),
             "members": [
                 {
-                    "login": u.login,
-                    "created": u.created,
-                    "rights": rights(db, u.uid),
-                    "active": db.scalar(
-                        select(func.count())
-                        .select_from(versions)
-                        .where(versions.c.owner == u.uid, versions.c.status.in_(ACTIVE))
-                    ),
+                    "login": row.login,
+                    "origin": row.method or "existing",
+                    "created": row.created,
+                    "rights": personal_rights(row.settings),
+                    "active": row["count"] or 0,
                 }
-                for u in db.execute(
-                    select(
-                        accounts.users.c.uid,
-                        accounts.users.c.login,
-                        accounts.users.c.created,
-                    )
-                    .where(accounts.users.c.role == "user")
-                    .order_by(accounts.users.c.login)
-                )
+                for row in db.execute(query).mappings()
             ],
         }
 
@@ -148,6 +193,32 @@ def suspend(db, uid):
     )
 
 
+def set_rights(db, uid, value):
+    from . import local_strategy, token_center
+
+    previous = effective(db, uid)
+    suspend(db, uid)
+    expired = value.expires and value.expires <= time()
+    if not previous.research or not value.research or expired:
+        for table in (research.tokens, token_center.usage):
+            db.execute(table.delete().where(table.c.owner == uid))
+    if (
+        not previous.research
+        or not value.research
+        or expired
+        or not value.local
+        or any(
+            getattr(previous, k) and not getattr(value, k)
+            for k in ("python", "observe", "auto")
+        )
+    ):
+        db.execute(
+            local_strategy.tokens.delete().where(local_strategy.tokens.c.owner == uid)
+        )
+    db.execute(grants.delete().where(grants.c.owner == uid))
+    db.execute(grants.insert().values(owner=uid, settings=value.model_dump()))
+
+
 @router.post("/admin/strategy")
 def authorize(body: Grant, request: Request):
     with mutations, store.engine.begin() as db:
@@ -156,13 +227,20 @@ def authorize(body: Grant, request: Request):
                 accounts.users.c.login == body.login,
                 accounts.users.c.role == "user",
                 accounts.users.c.created == body.created,
+                accounts.users.c.uid.not_in(select(store.pauses.c.owner)),
             )
         )
         if not uid:
             raise HTTPException(404, "普通账户不存在")
-        suspend(db, uid)
-        db.execute(grants.delete().where(grants.c.owner == uid))
-        db.execute(grants.insert().values(owner=uid, settings=body.rights.model_dump()))
+        from . import enrollment
+
+        value = body.rights
+        if "research" not in value.model_fields_set:
+            value.research = any((value.python, value.local, value.auto, value.observe))
+        if not value.research:
+            value = Rights(daily=value.daily, slots=value.slots)
+        set_rights(db, uid, value)
+        enrollment.finish(db, uid, "approved" if value.research else "denied")
         accounts.event(db, "strategy-grant", request.state.user, uid)
     return {"ok": True}
 
@@ -198,6 +276,7 @@ def my_drafts(request: Request):
 def autosave(body: Draft, revision: int, request: Request):
     uid = request.state.user
     with mutations, store.engine.begin() as db:
+        require(db, uid)
         owned = drafts.c.owner == uid
         key = owned & (drafts.c.project == body.project)
         previous = db.scalar(select(drafts.c.revision).where(key))
@@ -316,6 +395,7 @@ def save(body: runner.Plan, request: Request, run: bool = False):
     if len(p.days) > 6000:
         raise HTTPException(422, "数据范围过长")
     with mutations, store.engine.begin() as db:
+        require(db, uid)
         if run:
             quota(db, uid)
         packet = research_packets.freeze(body.versions, body.snapshot, p)

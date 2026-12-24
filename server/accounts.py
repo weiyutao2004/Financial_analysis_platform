@@ -59,6 +59,13 @@ receipts = Table(
     Column("member", String),
     Column("revoked", Integer),
 )
+# Only newly issued or explicitly upgraded invites confer research privileges.
+benefits = Table(
+    "research_invites",
+    store.schema,
+    Column("ident", String, primary_key=True),
+    Column("usage", String),
+)
 audit = Table(
     "account_events",
     store.schema,
@@ -128,6 +135,7 @@ class Login(BaseModel, extra="forbid"):
     password: SecretStr = Field(min_length=1, max_length=160)
     otp: str = Field(default="", max_length=8)
     code: SecretStr | None = Field(default=None, max_length=100)
+    proof: SecretStr | None = Field(default=None, max_length=2048)
 
 
 def create(db, body, role="user", otp=None):
@@ -213,51 +221,107 @@ def session(request: Request):
 
 @router.post("/login")
 def login(body: Login, request: Request, response: Response):
-    # Keep expensive password hashing off the session lock used by live sockets.
-    ticket = limit()
+    # The previous invite form also goes through the registration checks.
+    return authenticate(body, request, response, registration=bool(body.code))
+
+
+class Registration(BaseModel, extra="forbid"):
+    login: str = Field(pattern=r"^[a-zA-Z0-9_.\-\u4e00-\u9fff]{2,40}$")
+    password: SecretStr = Field(min_length=10, max_length=160)
+    code: SecretStr | None = Field(None, max_length=100)
+    proof: SecretStr | None = Field(None, max_length=2048)
+
+
+@router.post("/register")
+def register(body: Registration, request: Request, response: Response):
+    return authenticate(
+        Login(**body.model_dump()), request, response, registration=True
+    )
+
+
+def consume(db, code, uid, usage):
+    digest = sha256(code.strip().encode()).hexdigest()
+    result = db.execute(
+        update(receipts)
+        .where(
+            receipts.c.digest == digest,
+            available(),
+            receipts.c.ident.in_(select(benefits.c.ident)),
+        )
+        .values(used=int(time()), member=uid)
+    )
+    if result.rowcount != 1:
+        raise HTTPException(
+            401 if usage == "register" else 422, "邀请码无效、已过期或未获确认"
+        )
+    db.execute(
+        update(benefits)
+        .where(
+            benefits.c.ident
+            == select(receipts.c.ident)
+            .where(receipts.c.digest == digest)
+            .scalar_subquery()
+        )
+        .values(usage=usage)
+    )
+
+
+def authenticate(body, request, response, registration):
+    from . import security
+
+    initializing = (
+        registration
+        and not PUBLIC
+        and bootstrap
+        and not any_user()
+        and request.scope["path"] == "/api/login"
+    )
+    cfg = security.check(
+        request,
+        "register" if registration and not initializing else "login",
+        body.proof,
+        body.login,
+    )
     with auth_lock:
-        return _login(body, request, response, ticket)
+        security.unchanged(cfg)
+        if initializing and (not bootstrap or any_user()):
+            raise HTTPException(409, "初始化已结束")
+        return _login(body, request, response, registration)
 
 
-def _login(body, request, response, ticket):
+def _login(body, request, response, registration):
     global bootstrap
+    from . import enrollment
+
     invalid = HTTPException(401, "登录信息或验证码有误")
     with store.engine.begin() as db:
-        if body.code:
-            code = body.code.get_secret_value()
+        if registration:
+            code = body.code.get_secret_value().strip() if body.code else ""
+            needs_init = not PUBLIC and not db.scalar(select(users.c.uid).limit(1))
             init = (
-                not PUBLIC
+                needs_init
                 and bootstrap
                 and secrets.compare_digest(bootstrap.encode(), code.encode())
-                and not db.scalar(select(users.c.uid).limit(1))
+                and request.url.path == "/api/login"
             )
-            if not init:
-                digest = sha256(code.encode()).hexdigest()
-                if (
-                    db.execute(
-                        update(receipts)
-                        .where(receipts.c.digest == digest, available())
-                        .values(used=int(time()))
-                    ).rowcount
-                    != 1
-                ):
-                    raise invalid
+            if needs_init and not init:
+                raise invalid
+            if code and not init:
+                consume(db, code, None, "register")
             try:
-                created_uid = create(
-                    db,
-                    body,
-                    "both" if init else "user",
-                )
+                created_uid = create(db, body, "both" if init else "user")
             except IntegrityError:
                 raise HTTPException(409, "账号已被使用") from None
             if init:
                 bootstrap = None
             else:
-                db.execute(
-                    update(receipts)
-                    .where(receipts.c.digest == digest)
-                    .values(member=created_uid)
-                )
+                if code:
+                    db.execute(
+                        update(receipts)
+                        .where(receipts.c.digest == sha256(code.encode()).hexdigest())
+                        .values(member=created_uid)
+                    )
+                enrollment.record(db, created_uid, bool(code))
         r = db.execute(select(users).where(users.c.login == body.login)).first()
         if (
             not verify(r.password if r else dummy, body.password.get_secret_value())
@@ -272,7 +336,9 @@ def _login(body, request, response, ticket):
         if r.otp:
             counter = int(time() // 30)
             totp = pyotp.TOTP(vault().decrypt(r.otp.encode()).decode())
-            if (r.last_code or 0) >= counter or not totp.verify(body.otp):
+            if (r.last_code or 0) >= counter or not totp.verify(
+                body.otp, for_time=counter * 30
+            ):
                 raise invalid
             fields["last_code"] = counter
         elif PUBLIC and r.role != "user":
@@ -290,8 +356,6 @@ def _login(body, request, response, ticket):
     with lock:
         forget(request.cookies.get(COOKIE))
         sessions[key] = user
-        if ticket in attempts:
-            attempts.remove(ticket)
     response.set_cookie(
         COOKIE,
         key,
@@ -405,10 +469,12 @@ def available():
 
 def issue(db, hours, issuer):
     token = secrets.token_urlsafe(24)
+    ident = secrets.token_hex(10)
+    db.execute(benefits.insert().values(ident=ident))
     stamp = int(time())
     db.execute(
         insert(receipts).values(
-            ident=secrets.token_hex(10),
+            ident=ident,
             digest=sha256(token.encode()).hexdigest(),
             expires=stamp + hours * 3600,
             created=stamp,
@@ -429,6 +495,7 @@ def issue_invite(body: Invitation, request: Request):
     if not issuer:
         raise HTTPException(401, "请登录")
     with store.engine.begin() as db:
+        event(db, "invite-issue", issuer["uid"], "research")
         return {"code": issue(db, body.hours, issuer["login"])}
 
 
@@ -436,7 +503,13 @@ def issue_invite(body: Invitation, request: Request):
 def list_invites():
     with auth_lock, store.engine.begin() as db:
         rows = db.execute(
-            select(receipts, users.c.login)
+            select(
+                receipts,
+                users.c.login,
+                benefits.c.ident.label("confirmed"),
+                benefits.c.usage,
+            )
+            .outerjoin(benefits, benefits.c.ident == receipts.c.ident)
             .outerjoin(users, receipts.c.member == users.c.uid)
             .order_by(receipts.c.created.desc().nullslast(), receipts.c.ident)
         ).all()
@@ -444,6 +517,8 @@ def list_invites():
             {
                 "id": r.ident,
                 "suffix": r.suffix,
+                "research": bool(r.confirmed),
+                "usage": r.usage,
                 "issuer": r.issuer,
                 "created": r.created,
                 "expires": r.expires,
@@ -463,7 +538,7 @@ def list_invites():
 
 
 @router.post("/admin/invites/{ident}/revoke")
-def revoke(ident: str):
+def revoke(ident: str, request: Request):
     with auth_lock, store.engine.begin() as db:
         if (
             db.execute(
@@ -474,6 +549,7 @@ def revoke(ident: str):
             != 1
         ):
             raise HTTPException(409, "该邀请码已失效")
+        event(db, "invite-revoke", request.state.user, ident)
     return {"ok": True}
 
 
@@ -517,7 +593,7 @@ def recheck(db, request, body):
         counter = int(time() // 30)
         if (actor.last_code or 0) >= counter or not pyotp.TOTP(
             vault().decrypt(actor.otp.encode()).decode()
-        ).verify(body.otp):
+        ).verify(body.otp, for_time=counter * 30):
             raise error
         db.execute(
             update(users).where(users.c.uid == actor.uid).values(last_code=counter)
@@ -626,6 +702,7 @@ def purge(feed):
     from . import (
         arena,
         automation,
+        enrollment,
         etf_paper,
         intraday,
         local_live,
@@ -652,6 +729,8 @@ def purge(feed):
                 db.execute(table.delete().where(table.c.book.in_(owned)))
             for table in (
                 ledgers,
+                enrollment.origins,
+                enrollment.applications,
                 studio.grants,
                 studio.drafts,
                 studio.versions,
@@ -700,7 +779,7 @@ def main():
     if args.action == "invite":
         with store.engine.begin() as db:
             code = issue(db, 24, "CLI")
-        print("普通用户邀请码（单次有效，24 小时内使用）", code)
+        print("完整研究权限邀请码（单次有效，24 小时内使用）", code)
         return
     if not args.login:
         parser.error("需要用户名")

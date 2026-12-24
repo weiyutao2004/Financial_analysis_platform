@@ -13,6 +13,7 @@ from server.install_runtime import RUNTIME
 pytest_plugins = ("test_workspaces",)
 
 
+@pytest.mark.usefixtures("researchers")
 def test_snapshot_access_content_and_archive(site, monkeypatch, tmp_path):
     host, new = site
     a = new("alice")
@@ -49,6 +50,7 @@ def test_snapshot_access_content_and_archive(site, monkeypatch, tmp_path):
         thaw(packet)
 
 
+@pytest.mark.usefixtures("researchers")
 def test_versioned_kit(site, monkeypatch):
     _, new = site
     a = new("alice")
@@ -135,6 +137,7 @@ def prepare(site, tmp_path, monkeypatch, runtime="wasi"):
 
 
 @pytest.mark.skipif(not strategy_runner.available(), reason="requires WASI")
+@pytest.mark.usefixtures("researchers")
 def test_ide_and_studio_identical(site, tmp_path, monkeypatch):
     a, r = prepare(site, tmp_path, monkeypatch)
     body = r.plan.model_dump(mode="json")
@@ -150,6 +153,7 @@ def test_ide_and_studio_identical(site, tmp_path, monkeypatch):
     assert report["test"]["fees"] > 0 and report["trace"]["test"][-1]["limited"] > 0
 
 
+@pytest.mark.usefixtures("researchers")
 def test_native_and_reproduce(site, tmp_path, monkeypatch):
     _a, r = prepare(site, tmp_path, monkeypatch, "native")
     out = r.save(tmp_path / "recovery")
@@ -168,6 +172,7 @@ def test_native_and_reproduce(site, tmp_path, monkeypatch):
         hc.reproduce(out, allow_native=True)
 
 
+@pytest.mark.usefixtures("researchers")
 def test_first_difference_exports(site, monkeypatch, tmp_path):
     import json
     from copy import deepcopy
@@ -190,6 +195,7 @@ def test_first_difference_exports(site, monkeypatch, tmp_path):
 
 
 @pytest.mark.skipif(not strategy_runner.available(), reason="requires WASI")
+@pytest.mark.usefixtures("researchers")
 def test_official_roundtrip_and_scope(site, monkeypatch, tmp_path):
     import json
 
@@ -270,6 +276,7 @@ def test_official_roundtrip_and_scope(site, monkeypatch, tmp_path):
             assert not fail["match"] and fail["first"] == D[107]
 
 
+@pytest.mark.usefixtures("researchers")
 def test_credential_center(site):
     from test_local_strategy import ROOT, VER, agent_header, b_payload, clients
 

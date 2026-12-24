@@ -32,6 +32,7 @@ import {
 import { tr } from "./i18n";
 
 type Rights = {
+  research: boolean;
   local: boolean;
   python: boolean;
   observe: boolean;
@@ -40,10 +41,11 @@ type Rights = {
   slots: number;
   expires: number;
 };
-type Member = {
+export type Member = {
   login: string;
   created: string;
   rights: Rights;
+  origin: string;
   active: number;
 };
 export type Access = Rights & { runtime: boolean };
@@ -1452,6 +1454,25 @@ function Forward({
     </div>
   );
 }
+export function originLabel(m: Member) {
+  return tr(
+    m.origin === "invite"
+      ? "邀请码注册"
+      : m.origin === "public"
+        ? "自主注册"
+        : "已有账户",
+  );
+}
+export function grantLabel(m: Member) {
+  return tr(
+    !m.rights.research
+      ? "未授权"
+      : m.rights.expires && m.rights.expires * 1000 <= Date.now()
+        ? "已过期"
+        : "已授权",
+  );
+}
+
 export function Permissions() {
   const [rev, refresh] = useState(0),
     [name, select] = useState("");
@@ -1473,7 +1494,7 @@ export function Permissions() {
         }
       >
         <p>
-          普通账户默认关闭。变更权限会取消运行中的任务并暂停原有自动计划，需用户重新启用。管理员不能读取用户代码或持仓。
+          修改授权会取消运行中的任务并暂停每日计划。撤销研究权限会使已有令牌失效。管理员不能读取用户代码或持仓。
         </p>
         {value && !value.runtime && (
           <p>
@@ -1497,7 +1518,8 @@ export function Permissions() {
               >
                 {value?.members.map((m) => (
                   <option key={m.login} value={m.login}>
-                    {m.login} · {m.active} 个任务
+                    {m.login} · {originLabel(m)} · {grantLabel(m)} · {m.active}{" "}
+                    个任务
                   </option>
                 ))}
               </select>
@@ -1516,7 +1538,7 @@ export function Permissions() {
     </div>
   );
 }
-function Grant({ user, done }: { user: Member; done: () => void }) {
+export function Grant({ user, done }: { user: Member; done: () => void }) {
   const [r, set] = useState(user.rights),
     [error, warn] = useState(""),
     [busy, lock] = useState(false);
@@ -1539,16 +1561,65 @@ function Grant({ user, done }: { user: Member; done: () => void }) {
   return (
     <>
       <div className="et-row">
-        {(["python", "observe", "auto", "local"] as const).map((k, i) => (
-          <label key={k} className="et-check">
-            <input
-              type="checkbox"
-              checked={r[k]}
-              onChange={(e) => set({ ...r, [k]: e.target.checked })}
-            />
-            {["Python 回测", "仅观察", "自动模拟", "本地策略"][i]}
-          </label>
-        ))}
+        <button
+          onClick={() =>
+            set({
+              ...r,
+              research: true,
+              python: true,
+              observe: true,
+              auto: true,
+              local: true,
+              expires: 0,
+            })
+          }
+        >
+          全部开通
+        </button>
+        <button
+          onClick={() =>
+            set({
+              ...r,
+              research: false,
+              python: false,
+              observe: false,
+              auto: false,
+              local: false,
+              expires: 0,
+            })
+          }
+        >
+          全部撤销
+        </button>
+        {(["research", "python", "observe", "auto", "local"] as const).map(
+          (k, i) => (
+            <label key={k} className="et-check">
+              <input
+                type="checkbox"
+                checked={r[k]}
+                onChange={(e) =>
+                  set(
+                    k === "research" && !e.target.checked
+                      ? {
+                          ...r,
+                          research: false,
+                          python: false,
+                          observe: false,
+                          auto: false,
+                          local: false,
+                        }
+                      : { ...r, research: true, [k]: e.target.checked },
+                  )
+                }
+              />
+              {
+                ["研究工作区", "Python 回测", "仅观察", "自动模拟", "本地策略"][
+                  i
+                ]
+              }
+            </label>
+          ),
+        )}
       </div>
       <div className="et-fields">
         <DateBox

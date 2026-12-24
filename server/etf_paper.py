@@ -318,6 +318,12 @@ def create(body: Open, request: Request):
     return response(find(uid, ident))
 
 
+@router.get("/datasets")
+def directory():
+    """Instruments and rate snapshots needed for a manual practice account."""
+    return {**etf.index(), "snapshots": store.versions()}
+
+
 @router.get("/{ident}")
 def detail(ident: int, request: Request):
     return response(find(request.state.user, ident))

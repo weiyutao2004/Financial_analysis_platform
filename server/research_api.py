@@ -92,8 +92,11 @@ def list_tokens(request: Request):
 @router.post("/tokens")
 def issue(body: Issue, request: Request):
     uid = request.state.user
+    from . import studio
+
     key = "hc_" + secrets.token_urlsafe(32)
-    with store.engine.begin() as db:
+    with studio.mutations, store.engine.begin() as db:
+        studio.require(db, uid)
         db.execute(
             tokens.delete().where(tokens.c.owner == uid, tokens.c.expires <= time())
         )

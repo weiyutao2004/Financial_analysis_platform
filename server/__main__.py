@@ -44,7 +44,12 @@ def main():
             except sync.SourcesUnavailable as exc:
                 print(str(exc), flush=True)
         uvicorn.run(
-            "server.main:app", host="127.0.0.1", port=args.port, proxy_headers=False
+            "server.main:app",
+            host="127.0.0.1",
+            port=args.port,
+            # Opt in only after the local proxy overwrites forwarded headers.
+            proxy_headers=accounts.PUBLIC and os.getenv("BOND_TRUST_PROXY") == "1",
+            forwarded_allow_ips="127.0.0.1",
         )
 
 

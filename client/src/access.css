@@ -1,0 +1,288 @@
+.access-page {
+  display: grid;
+  grid-template-columns: 55fr 45fr;
+  min-height: 100dvh;
+  background: white;
+  color: #112f40;
+}
+.access-hero {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 60% 83%, #11525b 0, transparent 69%),
+    linear-gradient(122deg, #081d2c, #0c3145);
+  color: white;
+  isolation: isolate;
+}
+.access-hero:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(#c2e8ff0a 1px, transparent 1px),
+    linear-gradient(90deg, #c2e8ff0a 1px, transparent 1px);
+  background-size: 62px 62px;
+  mask-image: linear-gradient(#0000, #000 72%, #0002);
+  z-index: -1;
+}
+.access-brand {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  position: absolute;
+  top: 6.5%;
+  left: 10%;
+  font-weight: 700;
+  font-size: 22px;
+  letter-spacing: 0.04em;
+}
+.access-brand small {
+  font: 10px Arial;
+  display: block;
+  letter-spacing: 0.19em;
+  color: #abc6cf;
+}
+.access-brand img {
+  width: 42px;
+}
+.access-head {
+  position: absolute;
+  top: 24%;
+  left: 10%;
+}
+.access-head span {
+  color: #70e6ce;
+  font:
+    12px/1.7 ui-monospace,
+    monospace;
+  letter-spacing: 0.17em;
+}
+.access-head span:before {
+  content: "";
+  display: inline-block;
+  width: 24px;
+  height: 1px;
+  background: currentColor;
+  margin: 0 12px 4px 0;
+}
+.access-head h1 {
+  font-size: clamp(35px, 3.85vw, 74px);
+  margin: 14px 0 12px;
+  line-height: 1.35;
+  letter-spacing: 0.035em;
+  font-weight: 600;
+}
+.access-head p {
+  color: #c2d7de;
+  font-size: clamp(14px, 1.18vw, 19px);
+  letter-spacing: 0.07em;
+}
+.access-surface {
+  position: absolute;
+  width: 100%;
+  bottom: 6%;
+  height: 57%;
+  overflow: visible;
+}
+.access-caption {
+  position: absolute;
+  left: 10%;
+  right: 9%;
+  bottom: 4.8%;
+  display: flex;
+  justify-content: space-between;
+  color: #accbd3;
+  font:
+    11px/1.5 ui-monospace,
+    monospace;
+  letter-spacing: 0.1em;
+}
+.access-pane {
+  display: grid;
+  place-items: center;
+  position: relative;
+  padding: 80px 8% 56px;
+  min-width: 0;
+}
+.access-pane > .language {
+  position: absolute;
+  top: 22px;
+  right: 7%;
+}
+.access-form {
+  width: min(100%, 376px);
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.access-form h2 {
+  font-size: 29px;
+  margin-top: 4px;
+}
+.access-form p,
+.access-form small {
+  color: #597285;
+  line-height: 1.6;
+}
+.access-form small {
+  font-size: 13px;
+  text-align: center;
+}
+.access-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: #23445a;
+  font-weight: 550;
+}
+.access-form label > span {
+  display: flex;
+  position: relative;
+  align-items: center;
+}
+.access-form label svg {
+  position: absolute;
+  left: 13px;
+  color: #728e9e;
+  width: 18px;
+  pointer-events: none;
+}
+.access-form label input {
+  width: 100%;
+  height: 46px;
+  padding: 0 12px 0 42px;
+  font-size: 14px;
+  font-weight: 400;
+  border-color: #cddae0;
+  border-radius: 7px;
+}
+.access-form .primary {
+  background: #067969;
+  border: 0;
+  height: 46px;
+  border-radius: 7px;
+  font-weight: 600;
+  font-size: 15px;
+  justify-content: center;
+}
+.access-form .text {
+  justify-self: start;
+  padding: 0;
+  min-height: 0;
+  color: #067969;
+  font-weight: 550;
+  font-size: 13px;
+}
+.access-form .access-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--edge);
+  gap: 26px;
+}
+.access-tabs button {
+  background: none;
+  border: 0;
+  color: #647988;
+  padding: 0 2px 10px;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  font-size: 15px;
+}
+.access-tabs button[aria-pressed="true"] {
+  color: #067969;
+  font-weight: 600;
+  border-color: currentColor;
+}
+.access-form .warning {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 820px) {
+  .access-page {
+    display: block;
+  }
+  .access-hero {
+    height: 128px;
+  }
+  .access-brand {
+    top: 32%;
+    left: 7%;
+    font-size: 19px;
+  }
+  .access-brand img {
+    width: 36px;
+  }
+  .access-head,
+  .access-caption {
+    display: none;
+  }
+  .access-surface {
+    width: 64%;
+    left: 44%;
+    height: 150%;
+    bottom: -20%;
+  }
+  .access-pane {
+    padding: 60px 7% 42px;
+  }
+  .access-pane > .language {
+    top: 12px;
+  }
+  .access-form h2 {
+    font-size: 25px;
+  }
+}
+.research-entry {
+  max-width: 620px;
+  margin: clamp(12px, 7vh, 86px) auto;
+}
+.research-entry hr {
+  width: 100%;
+  border: none;
+  border-top: 1px solid var(--edge);
+}
+.research-entry form,
+.application-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+.research-entry label {
+  display: grid;
+  gap: 7px;
+  flex: 1;
+  min-width: 165px;
+}
+.research-entry input,
+.research-entry textarea {
+  width: 100%;
+  min-width: 0;
+}
+.application-row {
+  border-top: 1px solid var(--edge);
+  justify-content: space-between;
+  padding: 15px 0;
+  align-items: center;
+  margin-top: 15px;
+  overflow-wrap: anywhere;
+}
+.application-row small {
+  color: var(--dim);
+}
+.security-center {
+  max-width: 980px;
+  margin: 0 auto;
+}
+.security-center form > .panel:last-child .primary {
+  margin-top: 16px;
+}
+.challenge {
+  max-width: 400px;
+  min-width: 0;
+}
+.challenge button {
+  white-space: normal;
+}
+.research-entry .panel {
+  margin: 0 12px;
+}

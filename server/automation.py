@@ -112,6 +112,15 @@ def state(ident: int, request: Request):
     paper.find(uid, ident)
     with store.engine.connect() as db:
         dep = current(db, uid, ident)
+        if not studio.effective(db, uid).research:
+            # Manual accounts need the lock state, never a strategy or its logs.
+            return {
+                "active": bool(dep and dep.active),
+                "config": None,
+                "message": "",
+                "events": [],
+                "history": [],
+            }
         recent = list(
             db.scalars(
                 select(events.c.details)

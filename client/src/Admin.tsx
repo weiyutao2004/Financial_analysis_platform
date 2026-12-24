@@ -518,7 +518,12 @@ function Revise({ m, reload }: { m: Market; reload: Props["reload"] }) {
     </div>
   );
 }
+import { Security, Events } from "./Security";
+import { Applications } from "./Enrollment";
 export function Admin(props: Props) {
+  if (props.page === "登录与注册") return <Security />;
+  if (props.page === "安全操作记录") return <Events />;
+  if (props.page === "研究权限申请") return <Applications />;
   if (props.page === "自动维护") return <Maintenance />;
   if (props.page === "行情接入") return <Feed />;
   if (props.page === "历史行情管理") return <HistoryAdmin />;

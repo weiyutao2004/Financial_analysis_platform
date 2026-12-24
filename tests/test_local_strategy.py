@@ -60,6 +60,7 @@ def clients(site):
     return a, b, m, payload(v)
 
 
+@pytest.mark.usefixtures("researchers")
 def test_sdk_download(site):
     from io import BytesIO
     from zipfile import ZipFile
@@ -89,6 +90,7 @@ def test_sdk_download(site):
                 compile(kit.read(name), name, "exec")
 
 
+@pytest.mark.usefixtures("researchers")
 def test_local_upload_and_freeze(site):
     a, b, m, body = clients(site)
     assert b.post(VER, json=body).status_code == 403
@@ -160,6 +162,7 @@ def deploy(a, v, key="deploy-01", **extra):
 
 
 @pytest.mark.skipif(not local.runner.available(), reason="WASI image is optional")
+@pytest.mark.usefixtures("researchers")
 def test_hosted_frozen_account_and_isolation(site, monkeypatch):
     from server import automation
 
@@ -230,6 +233,7 @@ def signal(task, **kw):
     }
 
 
+@pytest.mark.usefixtures("researchers")
 def test_agent_isolation_and_restart(site, monkeypatch):
     from server import automation, store, studio
 
@@ -290,9 +294,16 @@ def test_agent_isolation_and_restart(site, monkeypatch):
     assert p["nav"] == 101994.95 and p["fees"] == 5.05 and len(p["orders"]) == 1
     assert len(a.get(f"/api/etf-paper/{book}").json()["ledger"]["orders"]) == 1
     assert a.get(path + "/task", headers=hdr).json()["day"] == D[1]
+    grant(m, research=False)
+    assert a.get(path + "/task", headers=hdr).status_code == 401
+    assert submit().status_code == 401
+    grant(m, local=True, auto=True)
+    assert a.get(path + "/task", headers=hdr).status_code == 401
+    assert a.get(path).json()["series"] == after["series"]
 
 
 @pytest.mark.skipif(not local.runner.available(), reason="WASI image is optional")
+@pytest.mark.usefixtures("researchers")
 def test_switch_and_offline_settlement(site, monkeypatch):
     from server import automation
 
@@ -347,6 +358,7 @@ def test_switch_and_offline_settlement(site, monkeypatch):
     assert len(a.get(RUN).json()) == 3
 
 
+@pytest.mark.usefixtures("researchers")
 def test_concurrent_agent_retries(site, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
 
@@ -421,6 +433,7 @@ def test_sdk_offline_retry(tmp_path, monkeypatch):
     assert b"source" not in str(sent).encode()
 
 
+@pytest.mark.usefixtures("researchers")
 def test_agent_ledger_events_and_retained_history(site, monkeypatch):
     """Independent calculation through purchase, ex-date, split and cash payment."""
     from server import automation

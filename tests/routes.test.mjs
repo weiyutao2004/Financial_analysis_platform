@@ -18,7 +18,17 @@ test("Every view has a unique bookmark and round-trips by role", () => {
 test("Admin and personal links resolve within the current workspace", () => {
   const users = navigation("user");
   const admins = navigation("admin");
-  assert.equal(readRoute(users, "#/admin/access").page, "研究工作台");
+  for (const name of [
+    "access",
+    "applications",
+    "security",
+    "invitations",
+    "events",
+  ]) {
+    const path = "#/admin/" + name;
+    assert.equal(readRoute(users, path).page, "研究工作台");
+    assert.equal(readRoute(admins, path).path, path);
+  }
   assert.equal(readRoute(admins, "#/research/studio").page, "代码策略");
   assert.equal(readRoute(admins, "#/market/sources").page, "数据源");
   assert.equal(navigation("both").length, routes.length);

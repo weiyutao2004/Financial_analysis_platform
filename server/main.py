@@ -9,6 +9,7 @@ from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile, ZipFile
 
 from fastapi import (
+    Depends,
     FastAPI,
     HTTPException,
     Query,
@@ -29,6 +30,7 @@ from . import (
     arena,
     automation,
     backtest,
+    enrollment,
     etf,
     etf_paper,
     fund_rates,
@@ -40,6 +42,7 @@ from . import (
     quality,
     research_api,
     sdk,
+    security,
     spot,
     store,
     studio,
@@ -148,7 +151,7 @@ def authorize(request):
         or ("origin" in request.headers and not same_site(request))
     ):
         return 403, "请求来源无效"
-    if path in ("/api/session", "/api/login"):
+    if path in ("/api/session", "/api/login", "/api/register", "/api/auth/config"):
         return
     if path.startswith(local_strategy.PREFIX + "/") and request.method == "POST":
         length = request.headers.get("content-length", "")
@@ -237,20 +240,22 @@ async def access(request: Request, call_next):
 
 
 app.include_router(accounts.router)
+app.include_router(enrollment.router)
+app.include_router(security.router)
 app.include_router(training.router)
 app.include_router(archive.router)
 app.include_router(maintenance.router)
 app.include_router(arena.router)
 app.include_router(admin_router)
 app.include_router(etf.router)
-app.include_router(research_api.router)
-app.include_router(sdk.router)
-app.include_router(token_center.router)
+app.include_router(research_api.router, dependencies=[Depends(studio.gate)])
+app.include_router(sdk.router, dependencies=[Depends(studio.gate)])
+app.include_router(token_center.router, dependencies=[Depends(studio.gate)])
 app.include_router(research_api.admin)
 app.include_router(etf_paper.router)
-app.include_router(studio.router)
-app.include_router(local_strategy.router)
-app.include_router(local_live.router)
+app.include_router(studio.router, dependencies=[Depends(studio.gate)])
+app.include_router(local_strategy.router, dependencies=[Depends(studio.gate)])
+app.include_router(local_live.router, dependencies=[Depends(studio.gate)])
 app.include_router(automation.router)
 
 

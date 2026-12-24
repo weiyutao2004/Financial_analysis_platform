@@ -3,6 +3,9 @@ import { Globe2, KeyRound, LogOut, ShieldCheck } from "lucide-react";
 import { api, setWorkspace, workspace } from "./common";
 import { locale, type Language, tr } from "./i18n";
 import "./workspace.css";
+import { useProtection } from "./Turnstile";
+import { AccessHero } from "./AccessHero";
+import { UserRound, LockKeyhole } from "lucide-react";
 import { ConfirmClosure } from "./Members";
 
 export type Preferences = {
@@ -58,6 +61,8 @@ export function Gate({
   const [setup, first] = useState(false),
     [invite, register] = useState(false),
     [error, fail] = useState("");
+  const [otp, showOtp] = useState(false);
+  const protection = useProtection(!user, invite ? "register" : "login");
   const [language, change] = useState<Language>("system");
   const [closing, close] = useState(false);
   const [dialog, show] = useState(false);
@@ -110,6 +115,7 @@ export function Gate({
     try {
       await task();
     } catch (e) {
+      if (!user) protection.reset();
       fail((e as Error).message);
     } finally {
       wait(false);
@@ -123,10 +129,13 @@ export function Gate({
         await api("password", { current: f.get("current"), new: f.get("new") });
         window.location.reload();
       } else {
-        const s = await api<Session>("login", {
+        if (invite && f.get("password") !== f.get("confirm"))
+          throw Error("两次输入的密码不一致");
+        const s = await api<Session>(invite ? "register" : "login", {
           login: f.get("login"),
+          proof: protection.proof,
           password: f.get("password"),
-          otp: f.get("otp") || "",
+          ...(!invite ? { otp: f.get("otp") || "" } : {}),
           code: f.get("code") || undefined,
         });
         const prefs = { ...s.prefs };
@@ -145,94 +154,187 @@ export function Gate({
     });
   }
   if (!ready) return <div className="empty">{tr("正在连接…")}</div>;
-  if (!user)
+  if (!user) {
+    function mode(value: boolean) {
+      register(value);
+      protection.reset();
+      showOtp(false);
+      fail("");
+    }
     return (
-      <div className="login-bg">
-        <form className="auth panel" onSubmit={submit}>
-          <div className="toolbar">
-            <strong>
-              <img src="/logo.svg" alt="" />
-              {tr("衡川研究")}
-            </strong>
-            <LanguagePicker value={language} select={change} />
-          </div>
-          <h1>
-            {tr(
-              setup ? "初始化工作区" : invite ? "激活个人账户" : "登录工作区",
+      <div className="access-page">
+        <AccessHero />
+        <div className="access-pane">
+          <LanguagePicker value={language} select={change} />
+          <form
+            key={setup ? "setup" : invite ? "new" : "login"}
+            className="access-form"
+            onSubmit={submit}
+          >
+            {!setup && (protection.open || invite) && (
+              <div className="access-tabs">
+                {[false, true].map((value) => (
+                  <button
+                    key={String(value)}
+                    type="button"
+                    disabled={busy}
+                    aria-pressed={value === invite}
+                    onClick={() => mode(value)}
+                  >
+                    {tr(value ? "注册" : "登录")}
+                  </button>
+                ))}
+              </div>
             )}
-          </h1>
-          {(setup || invite) && (
-            <label>
-              {tr(setup ? "启动窗口的一次性初始化码" : "邀请码")}
-              <input required name="code" autoComplete="off" />
-            </label>
-          )}
-          <label>
-            {tr("用户名")}
-            <input
-              required
-              name="login"
-              minLength={2}
-              maxLength={40}
-              autoComplete="username"
-              placeholder={tr("2–40 位字母、数字、中文或 ._-")}
-            />
-          </label>
-          <label>
-            {tr("密码")}
-            <input
-              type="password"
-              name="password"
-              minLength={setup || invite ? 10 : 1}
-              maxLength={160}
-              required
-              autoComplete={
-                setup || invite ? "new-password" : "current-password"
-              }
-              placeholder={tr("至少 10 个字符")}
-            />
-          </label>
-          {!setup && !invite && (
-            <label>
-              {tr("动态验证码（已启用时填写）")}
-              <input
-                name="otp"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={6}
-              />
-            </label>
-          )}
-          {error && (
-            <div role="alert" className="warning">
-              {tr(error)}
+            <div>
+              <h2>
+                {tr(
+                  setup ? "初始化工作区" : invite ? "创建个人账户" : "欢迎回来",
+                )}
+              </h2>
+              <p>
+                {tr(
+                  setup
+                    ? "使用启动窗口的一次性初始化码"
+                    : invite
+                      ? "无需邀请码即可注册。"
+                      : "登录衡川研究工作区",
+                )}
+              </p>
             </div>
-          )}
-          <button disabled={busy} className="primary">
-            {tr(
-              setup
-                ? "创建首个兼具管理权限的账户"
-                : invite
-                  ? "激活并登录"
-                  : "登录",
+            {setup && (
+              <label>
+                {tr("启动窗口的一次性初始化码")}
+                <span>
+                  <KeyRound />
+                  <input required name="code" autoComplete="off" />
+                </span>
+              </label>
             )}
-          </button>
-          {!setup && (
-            <button
-              type="button"
-              className="text"
-              onClick={() => {
-                register(!invite);
-                fail("");
-              }}
-            >
-              {tr(invite ? "返回登录" : "使用邀请码激活")}
+            <label>
+              {tr("用户名")}
+              <span>
+                <UserRound />
+                <input
+                  required
+                  name="login"
+                  minLength={2}
+                  maxLength={40}
+                  autoComplete="username"
+                  placeholder={tr("2–40 位字母、数字、中文或 ._-")}
+                />
+              </span>
+            </label>
+            <label>
+              {tr("密码")}
+              <span>
+                <LockKeyhole />
+                <input
+                  name="password"
+                  type="password"
+                  minLength={setup || invite ? 10 : 1}
+                  maxLength={160}
+                  autoComplete={
+                    setup || invite ? "new-password" : "current-password"
+                  }
+                  placeholder={tr(
+                    setup || invite ? "至少 10 个字符" : "请输入密码",
+                  )}
+                  required
+                />
+              </span>
+            </label>
+            {invite ? (
+              <>
+                <label>
+                  {tr("确认密码")}
+                  <span>
+                    <LockKeyhole />
+                    <input
+                      type="password"
+                      name="confirm"
+                      required
+                      minLength={10}
+                      maxLength={160}
+                      autoComplete="new-password"
+                    />
+                  </span>
+                </label>
+                <label>
+                  {tr("邀请码（选填）")}
+                  <span>
+                    <KeyRound />
+                    <input
+                      name="code"
+                      autoComplete="off"
+                      maxLength={100}
+                      placeholder={tr(
+                        "填写有效邀请码，同时开通全部策略研究功能。",
+                      )}
+                    />
+                  </span>
+                </label>
+              </>
+            ) : (
+              !setup &&
+              (otp ? (
+                <label>
+                  {tr("动态验证码")}
+                  <span>
+                    <ShieldCheck />
+                    <input
+                      name="otp"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      pattern="[0-9]{6}"
+                      maxLength={6}
+                      placeholder={tr("管理员必填")}
+                    />
+                  </span>
+                </label>
+              ) : (
+                <button
+                  type="button"
+                  className="text"
+                  onClick={() => showOtp(true)}
+                >
+                  {tr("使用动态验证码")}
+                </button>
+              ))
+            )}
+            {error && (
+              <div role="alert" className="warning">
+                {tr(error)}
+              </div>
+            )}
+            {protection.widget}
+            <button disabled={busy || protection.blocked} className="primary">
+              {tr(
+                setup
+                  ? "创建首个兼具管理权限的账户"
+                  : invite
+                    ? "注册并登录"
+                    : "登录",
+              )}
             </button>
-          )}
-          <small>HENGCHUAN RESEARCH　·　v0.20.0</small>
-        </form>
+            {!setup && (protection.open || invite) && (
+              <small>
+                {tr(invite ? "已有账户？" : "还没有账户？")}{" "}
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="text"
+                  onClick={() => mode(!invite)}
+                >
+                  {tr(invite ? "返回登录" : "注册")}
+                </button>
+              </small>
+            )}
+          </form>
+        </div>
       </div>
     );
+  }
   function update(part: PreferenceChange) {
     const current = user;
     if (!current) return Promise.resolve(false);

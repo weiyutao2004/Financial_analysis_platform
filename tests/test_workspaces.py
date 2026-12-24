@@ -60,6 +60,21 @@ def site(tmp_path, monkeypatch):
         yield lifecycle, client
 
 
+@pytest.fixture
+def researchers(site):
+    """Two distinct editor accounts, initially without compute or trading rights."""
+    from sqlalchemy import select
+
+    from server import studio
+
+    with store.engine.begin() as db:
+        for uid in db.scalars(
+            select(accounts.users.c.uid).where(accounts.users.c.role == "user")
+        ):
+            studio.set_rights(db, uid, studio.Rights(research=True))
+    return site
+
+
 def test_roles_and_login(site):
     anon, client = site
     assert anon.get("/api/market").status_code == 401

@@ -36,6 +36,7 @@ import { LiveDesk } from "./LiveDesk";
 import { Trading } from "./Trading";
 
 import { Gate, type Session, type Update } from "./Account";
+import { ResearchBoundary } from "./Enrollment";
 import { Admin } from "./Admin";
 import { tr } from "./i18n";
 import { Navigation } from "./Navigation";
@@ -327,46 +328,50 @@ function App({
             />
           )}
           {active === "模型设置" && <ModelSettings go={go} />}
-          {active === "Python SDK" && (
-            <KitCenter
-              tokens={() => {
-                bind("");
-                go("令牌管理");
-              }}
-            />
-          )}
-          {active === "令牌管理" && (
-            <TokenCenter initial={binding} clear={() => bind("")} />
-          )}
-          {active === "本地策略" && (
-            <LocalStudio
-              go={go}
-              token={(run) => {
-                bind(run);
-                go("令牌管理");
-              }}
-              account={(id) => {
-                pickAccount({ id, page: "ETF 模拟盘" });
-                go("ETF 模拟盘");
-              }}
-            />
-          )}
-          {history.includes("代码策略") && (
-            <Activity mode={studio ? "visible" : "hidden"}>
-              <Studio
-                project={project}
-                go={go}
-                explain={(text) => {
-                  if (market) research({ topic: "bonds", pair, text });
-                  else notify("请先读取利率快照");
-                }}
-                admin={user.role === "admin"}
-                account={(id) => {
-                  pickAccount({ id, page: "ETF 模拟盘" });
-                  go("ETF 模拟盘");
-                }}
-              />
-            </Activity>
+          {(current.prefix === "research" || history.includes("代码策略")) && (
+            <ResearchBoundary visible={current.prefix === "research"}>
+              {active === "Python SDK" && (
+                <KitCenter
+                  tokens={() => {
+                    bind("");
+                    go("令牌管理");
+                  }}
+                />
+              )}
+              {active === "令牌管理" && (
+                <TokenCenter initial={binding} clear={() => bind("")} />
+              )}
+              {active === "本地策略" && (
+                <LocalStudio
+                  go={go}
+                  token={(run) => {
+                    bind(run);
+                    go("令牌管理");
+                  }}
+                  account={(id) => {
+                    pickAccount({ id, page: "ETF 模拟盘" });
+                    go("ETF 模拟盘");
+                  }}
+                />
+              )}
+              {history.includes("代码策略") && (
+                <Activity mode={studio ? "visible" : "hidden"}>
+                  <Studio
+                    project={project}
+                    go={go}
+                    explain={(text) => {
+                      if (market) research({ topic: "bonds", pair, text });
+                      else notify("请先读取利率快照");
+                    }}
+                    admin={user.role === "admin"}
+                    account={(id) => {
+                      pickAccount({ id, page: "ETF 模拟盘" });
+                      go("ETF 模拟盘");
+                    }}
+                  />
+                </Activity>
+              )}
+            </ResearchBoundary>
           )}
           {adminPage && !["ETF 数据维护", "策略授权"].includes(active) && (
             <Admin

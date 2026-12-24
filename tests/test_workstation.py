@@ -49,6 +49,7 @@ def grant(admin, **flags):
     assert result.status_code == 200, result.text
 
 
+@pytest.mark.usefixtures("researchers")
 def test_isolated_projects(site, monkeypatch):
     _, new = site
     a, b, m = map(new, ["alice", "bob", "admin"])
@@ -90,6 +91,7 @@ def poll(a, url):
 
 
 @pytest.mark.skipif(not runner.available(), reason="WASI image is optional")
+@pytest.mark.usefixtures("researchers")
 def test_real_wasi(site, monkeypatch):
     _, new = site
     a, b, m = map(new, ["alice", "bob", "admin"])
@@ -195,6 +197,7 @@ def book(site, monkeypatch, **kw):
     return a, m, uri, PAPER + "/" + key
 
 
+@pytest.mark.usefixtures("researchers")
 def test_portfolio_automatic_settlement(site, monkeypatch):
     a, m, url, account_url = book(site, monkeypatch)
     assert a.post(url, json={"mode": "auto"}).status_code == 200
@@ -235,6 +238,7 @@ def test_portfolio_automatic_settlement(site, monkeypatch):
         ("auto", 80, True, "missed"),
     ],
 )
+@pytest.mark.usefixtures("researchers")
 def test_no_execution(site, monkeypatch, mode, limit, late, expected):
     a, _, url, account_url = book(site, monkeypatch)
     if late:
@@ -247,6 +251,7 @@ def test_no_execution(site, monkeypatch, mode, limit, late, expected):
     assert not a.get(account_url).json()["ledger"]["pending"]
 
 
+@pytest.mark.usefixtures("researchers")
 def test_missing_market_session_blocks_fill_until_repaired(site, monkeypatch):
     a, _, url, account_url = book(site, monkeypatch)
     assert a.post(url, json={"mode": "auto"}).status_code == 200
@@ -264,6 +269,7 @@ def test_missing_market_session_blocks_fill_until_repaired(site, monkeypatch):
     assert a.get(account_url).json()["day"] == D[2]
 
 
+@pytest.mark.usefixtures("researchers")
 def test_cancel_and_recovery(site, monkeypatch):
     from sqlalchemy import update
 
@@ -272,7 +278,8 @@ def test_cancel_and_recovery(site, monkeypatch):
     _, new = site
     a, m = map(new, ["alice", "admin"])
     monkeypatch.setattr(runner, "available", lambda: True)
-    monkeypatch.setattr(studio, "process", lambda: False)
+    # The worker captures process when the lifespan starts. Stop it before simulating a crash.
+    site[0].portal.call(site[0].app.state.studio.stop)
     grant(m, python=True)
     body = plan(publish(raw()))
     saved = a.post(ST, json=body).json()["id"]
@@ -288,9 +295,12 @@ def test_cancel_and_recovery(site, monkeypatch):
         assert a.get(url).json()["status"] == expected
         assert a.post(ST + "?run=true", json=body).status_code == 409
     grant(m)
+    assert a.get(url).status_code == 403
+    grant(m, research=True)
     assert a.get(url).json()["status"] == "cancelled"
 
 
+@pytest.mark.usefixtures("researchers")
 def test_draft_versions_and_owner_scoping(site):
     _, new = site
     a, b, m = map(new, ["alice", "bob", "admin"])

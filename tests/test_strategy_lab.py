@@ -197,6 +197,7 @@ def test_private_accounts_and_exact_ledger(site):
     assert a.post(path, json={"revision": 5, "op": "advance"}).status_code == 422
 
 
+@pytest.mark.usefixtures("researchers")
 def test_research_token_scope(site):
     host, new = site
     v = publish(raw())
@@ -249,6 +250,7 @@ def test_late_order_never_backfills_and_gaps_hold(site, monkeypatch):
     assert r["series"][-1]["nav"] == 11000
 
 
+@pytest.mark.usefixtures("researchers")
 def test_archive_training_only_and_no_cross_source_momentum(site, monkeypatch):
     _, new = site
     short = {c: rows[44:] for c, rows in raw().items()}
@@ -281,6 +283,7 @@ def test_archive_training_only_and_no_cross_source_momentum(site, monkeypatch):
     )
 
 
+@pytest.mark.usefixtures("researchers")
 def test_sdk_permissions_and_asof_disclosure(site, monkeypatch):
     import hengchuan
 

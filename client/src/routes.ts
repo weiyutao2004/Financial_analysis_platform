@@ -98,7 +98,17 @@ const definitions = [
     [
       ["users", "账户管理"],
       ["invitations", "邀请码管理"],
+      ["applications", "研究权限申请"],
       ["access", "策略授权"],
+    ],
+  ],
+  [
+    "admin",
+    "管理后台",
+    "系统安全",
+    [
+      ["security", "登录与注册"],
+      ["events", "安全操作记录"],
     ],
   ],
 ] as const;

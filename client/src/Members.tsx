@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, Panel, time } from "./common";
 import { tr } from "./i18n";
+import { Grant, grantLabel, originLabel, type Member } from "./Studio";
+import { Dialog } from "./Dialog";
 
 type Profile = {
   login: string;
@@ -11,6 +13,8 @@ type Profile = {
 type Invite = {
   id: string;
   suffix: string;
+  usage?: string;
+  research: boolean;
   issuer?: string;
   used?: number;
   login?: string;
@@ -45,14 +49,28 @@ export function Invitations() {
     const id = setInterval(load, 30000);
     return () => clearInterval(id);
   }, []);
-  async function change(id?: string) {
-    if (id && !confirm(tr("确认作废这个邀请码？"))) return;
+  async function change(id?: string, upgrade = false) {
+    if (
+      id &&
+      !confirm(
+        tr(
+          upgrade
+            ? "确认允许此旧邀请码开通全部研究权限？"
+            : "确认作废这个邀请码？",
+        ),
+      )
+    )
+      return;
     wait(true);
     fail("");
     share("");
     copy(false);
     try {
-      if (id) await api("admin/invites/" + id + "/revoke", {});
+      if (id)
+        await api(
+          "admin/invites/" + id + (upgrade ? "/upgrade" : "/revoke"),
+          {},
+        );
       else {
         share((await api<{ code: string }>("admin/invites", { hours })).code);
         filter("");
@@ -67,7 +85,7 @@ export function Invitations() {
   }
   return (
     <div className="stack">
-      <Panel title="邀请普通用户">
+      <Panel title="邀请开通策略研究">
         <div className="tools">
           <label>
             有效期（小时）{" "}
@@ -90,8 +108,8 @@ export function Invitations() {
           </button>
         </div>
         <p>
-          每个邀请码仅可激活一个普通账户，完整码只显示一次。有效期可设 1 至 720
-          小时。
+          每个邀请码可在注册时或注册后开通一次完整策略研究权限。完整码只显示一次。有效期可设
+          1 至 720 小时。
         </p>
         {code && (
           <div className="strategy-info">
@@ -153,6 +171,7 @@ export function Invitations() {
                   "生成时间",
                   "到期时间",
                   "状态",
+                  "使用方式",
                   "使用者",
                   "使用或作废时间",
                   "操作",
@@ -179,11 +198,28 @@ export function Invitations() {
                         {flags[r.status]}
                       </span>
                     </td>
+                    <td>
+                      {r.usage === "register"
+                        ? "注册时开通"
+                        : r.usage === "redeem"
+                          ? "注册后兑换"
+                          : r.research
+                            ? "完整研究权限"
+                            : "旧版邀请码"}
+                    </td>
                     <td translate="no">
                       {r.login || (r.used ? tr("已注销") : "—")}
                     </td>
                     <td>{stamp(r.used || r.revoked)}</td>
                     <td>
+                      {!r.research && r.status === "active" && (
+                        <button
+                          disabled={busy}
+                          onClick={() => change(r.id, true)}
+                        >
+                          确认授权
+                        </button>
+                      )}
                       {r.status === "active" && (
                         <button
                           className="danger"
@@ -297,10 +333,16 @@ export function ConfirmClosure({
 export function Profiles() {
   const [rows, set] = useState<Profile[]>([]),
     [profile, pick] = useState<Profile>(),
+    [directory, list] = useState(new Map<string, Member>()),
+    [grant, edit] = useState<Member>(),
     [error, fail] = useState("");
   const load = () => {
+    fail("");
     api<Profile[]>("admin/members")
       .then(set)
+      .catch((e) => fail(e.message));
+    api<{ members: Member[] }>("admin/strategy")
+      .then(({ members }) => list(new Map(members.map((m) => [m.login, m]))))
       .catch((e) => fail(e.message));
   };
   useEffect(load, []);
@@ -316,6 +358,8 @@ export function Profiles() {
             <tr>
               {[
                 "用户名",
+                "注册来源",
+                "策略研究",
                 "注册时间",
                 "最近登录",
                 "状态",
@@ -327,32 +371,66 @@ export function Profiles() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((p) => (
-              <tr key={p.login}>
-                <td translate="no">{p.login}</td>
-                <td>{time(p.created)}</td>
-                <td>{p.seen ? time(p.seen) : "—"}</td>
-                <td>
-                  {p.deadline
-                    ? "待清理"
-                    : p.deadline === 0
-                      ? "等待本人恢复"
-                      : "正常"}
-                </td>
-                <td>{stamp(p.deadline)}</td>
-                <td>
-                  <button
-                    className={p.deadline ? "" : "danger"}
-                    onClick={() => pick(p)}
-                  >
-                    {p.deadline ? "恢复账户" : "删除账户"}
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {rows.map((p) => {
+              const info = directory.get(p.login);
+              const member = info?.created === p.created ? info : undefined;
+              return (
+                <tr key={p.login}>
+                  <td translate="no">{p.login}</td>
+                  <td>{member ? originLabel(member) : "—"}</td>
+                  <td>
+                    {member && p.deadline == null ? (
+                      <button onClick={() => edit(member)}>
+                        {grantLabel(member)}
+                      </button>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td>{time(p.created)}</td>
+                  <td>{p.seen ? time(p.seen) : "—"}</td>
+                  <td>
+                    {p.deadline
+                      ? "待清理"
+                      : p.deadline === 0
+                        ? "等待本人恢复"
+                        : "正常"}
+                  </td>
+                  <td>{stamp(p.deadline)}</td>
+                  <td>
+                    <button
+                      className={p.deadline ? "" : "danger"}
+                      onClick={() => pick(p)}
+                    >
+                      {p.deadline ? "恢复账户" : "删除账户"}
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
+      {grant && (
+        <Dialog
+          wide
+          title={tr("策略授权") + " · " + grant.login}
+          close={() => edit(undefined)}
+        >
+          <div className="et stack">
+            <p>
+              修改授权会取消运行中的任务并暂停每日计划。撤销研究权限会使已有令牌失效。管理员不能读取用户代码或持仓。
+            </p>
+            <Grant
+              user={grant}
+              done={() => {
+                edit(undefined);
+                load();
+              }}
+            />
+          </div>
+        </Dialog>
+      )}
       <p>不显示个人密钥、研究记录、模拟资产或交易明细。</p>
       {profile && (
         <ConfirmClosure
