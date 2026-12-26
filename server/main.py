@@ -40,6 +40,7 @@ from . import (
     maintenance,
     onshore,
     quality,
+    rate_jobs,
     research_api,
     sdk,
     security,
@@ -95,6 +96,8 @@ async def lifespan(app):
     app.state.dashboard = home.Dashboard(app.state.feed, app.state.maintenance)
     app.state.feed.start()
     app.state.maintenance.start()
+    app.state.rate_worker = rate_jobs.Worker()
+    app.state.rate_worker.start()
     app.state.etf = etf.Worker()
     app.state.etf.start()
     app.state.studio = studio.Worker()
@@ -110,6 +113,7 @@ async def lifespan(app):
         await app.state.studio.stop()
         await app.state.etf.stop()
         await app.state.dashboard.stop()
+        await app.state.rate_worker.stop()
         await app.state.maintenance.stop()
         await app.state.archive.stop()
         await app.state.feed.stop()
@@ -245,6 +249,7 @@ app.include_router(security.router)
 app.include_router(training.router)
 app.include_router(archive.router)
 app.include_router(maintenance.router)
+app.include_router(rate_jobs.router)
 app.include_router(arena.router)
 app.include_router(admin_router)
 app.include_router(etf.router)
@@ -271,6 +276,7 @@ def latest_market():
     versions = store.versions()
     return {
         "id": versions[0]["id"] if versions else None,
+        "rateStamp": rate_jobs.revision_token(),
         "today": str(datetime.now(UTC).date()),
     }
 
@@ -293,6 +299,12 @@ def market(snapshot: int | None = None):
         if versions and data["id"] == versions[0]["id"]
         else datetime.fromisoformat(data["asof"]).date()
     )
+    if versions:
+        data = dict(
+            data,
+            rateStamp=rate_jobs.revision_token(),
+            rates=rate_jobs.project(data, data["id"] == versions[0]["id"]),
+        )
     extended = onshore.extended_funds(data)
     return dict(
         **data,
@@ -368,7 +380,8 @@ def spot_backtest(params: spot.Settings, snapshot: int):
         raise HTTPException(404, "快照不存在")
     try:
         cutoff = min(
-            datetime.now(UTC).date(), datetime.fromisoformat(data["asof"]).date()
+            datetime.now(UTC).date(),
+            datetime.fromisoformat(data.get("market_asof", data["asof"])).date(),
         )
         return spot.simulate(params, data, cutoff)
     except (ValueError, csv.Error, OverflowError) as exc:

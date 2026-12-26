@@ -77,9 +77,22 @@ export type RateReport = Omit<Feed, "age" | "last"> & {
   checked?: number;
   conflicts?: number;
   latestGap?: string;
+  updating?: boolean;
+  attempt?: number;
+  success?: number;
+  retry?: number;
+  failures?: number;
+  missingYears?: string[];
+  years?: Record<
+    string,
+    { count: number; pages: { url: string; sha256: string }[] }
+  >;
   fallback?: string;
 };
 export type Market = {
+  rateStamp?: string;
+  publication_type?: string;
+  market_asof?: string;
   rates?: {
     ice: boolean;
     series: Record<string, Record<string, number>>;

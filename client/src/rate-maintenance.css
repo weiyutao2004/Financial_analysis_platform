@@ -1,0 +1,189 @@
+.rate-admin .toolbar,
+.rate-admin .tabs,
+.rate-admin .tools,
+.rate-admin .panel-top,
+.rate-progress,
+.rate-badges,
+.rate-checks {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.rate-admin .panel-top,
+.rate-admin .toolbar {
+  justify-content: space-between;
+}
+.rate-admin .tabs {
+  gap: 1px;
+}
+.rate-admin .rate-checks {
+  gap: 16px;
+}
+.rate-checks label,
+.rate-consent {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.rate-consent {
+  padding: 12px;
+  background: #fff6df;
+  color: #934407;
+  margin-top: 10px;
+  border-radius: 6px;
+}
+.rate-checks input,
+.rate-consent input {
+  width: 16px;
+  height: 16px;
+  accent-color: #028879;
+}
+.rate-admin fieldset {
+  border: 0;
+  border-top: 1px solid #dce6ed;
+  padding: 10px 0 0;
+  min-width: 0;
+  margin: 20px 0 0;
+}
+.rate-admin legend {
+  font-weight: 600;
+  font-size: 13px;
+  padding-right: 10px;
+}
+.rate-settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(153px, 1fr));
+  gap: 14px;
+}
+.rate-settings label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  color: #314960;
+}
+.rate-settings input {
+  width: 100%;
+  min-width: 0;
+}
+.rate-settings small {
+  color: #657b91;
+}
+.rate-progress {
+  padding: 13px 14px;
+  background: #f2f7fa;
+  border-radius: 7px;
+  gap: 18px;
+  margin-bottom: 14px;
+  color: #476079;
+  font-size: 13px;
+}
+.rate-progress progress {
+  height: 10px;
+  accent-color: #008979;
+  max-width: 100%;
+}
+.rate-badges {
+  margin: 12px 0;
+}
+.rate-badges button {
+  padding: 4px 9px;
+  height: auto;
+  font-size: 12px;
+}
+.rate-badges button[aria-pressed="true"] {
+  background: #e5f6f3;
+  border-color: #038676;
+  color: #036f62;
+}
+.rate-status {
+  font-size: 12px;
+  white-space: nowrap;
+  color: #536c82;
+}
+.rate-status:before {
+  content: "";
+  display: inline-block;
+  vertical-align: 1px;
+  margin-right: 5px;
+  border-radius: 50%;
+  height: 7px;
+  width: 7px;
+  background: #92a3b5;
+}
+.rate-status.rs0 {
+  color: #007363;
+}
+.rs0:before {
+  background: #008b78;
+}
+.rs1:before {
+  background: #d0a01e;
+}
+.rs2:before,
+.rs5:before {
+  background: #e97718;
+}
+.rs3:before {
+  background: #cf4a40;
+}
+.rs-1:before {
+  background: #3270cb;
+}
+.rate-list {
+  max-height: 55vh;
+  overflow: auto;
+}
+.rate-list thead th {
+  position: sticky;
+  top: 0;
+  background: #f3f7fa;
+  z-index: 1;
+}
+.rate-list table td,
+.rate-list table th {
+  text-align: left;
+  vertical-align: middle;
+  padding: 10px 12px;
+  white-space: nowrap;
+}
+.rate-list small {
+  display: block;
+  color: #647b90;
+  margin-top: 5px;
+  font-size: 11px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.rate-list td:nth-child(6) {
+  min-width: 168px;
+  max-width: 250px;
+  white-space: normal;
+}
+.rate-list details {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.rate-list summary {
+  cursor: pointer;
+  color: #008276;
+}
+.rate-admin .notice {
+  color: #017865;
+}
+@media (max-width: 680px) {
+  .rate-admin .tools button {
+    padding: 6px;
+    font-size: 12px;
+  }
+  .rate-admin .rate-progress {
+    gap: 9px;
+  }
+  .rate-settings {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rate-admin .panel-top h2 {
+    font-size: 15px;
+  }
+}

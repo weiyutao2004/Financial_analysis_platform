@@ -272,7 +272,9 @@ def simulate(m, q, term, spread):
             fee=0,
         )
     )
-    result = spot.simulate(cfg, m, date.fromisoformat(m["asof"][:10]))
+    result = spot.simulate(
+        cfg, m, date.fromisoformat(m.get("market_asof", m["asof"])[:10])
+    )
     stats = result["stats"]
     return {
         "原币": q.origin,

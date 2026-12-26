@@ -68,7 +68,7 @@ def test_restore_refill_bad_sources_and_expiry(tmp_path, monkeypatch):
     codes = [KEY, rd.RATINGS["AA"]]
     direct = {rd.FRED + k: raw(k) for k in codes}
 
-    def fetch(k, src, limit):
+    def fetch(k, src, limit, **options):
         url = src[k][1]
         return (direct[url], "digest", "") if url in direct else (b"", None, "blocked")
 
@@ -129,7 +129,7 @@ def test_cross_check_copies_and_reject_disagreement(monkeypatch, tmp_path):
         csv: raw(key),
     }
 
-    def fetch(k, src, limit):
+    def fetch(k, src, limit, **options):
         url = src[k][1]
         return (rows[url], "digest", "") if url in rows else (b"", None, "offline")
 

@@ -32,17 +32,11 @@ def main():
             os.environ["DATABASE_URL"] = server.get_uri().replace(
                 "postgresql://", "postgresql+psycopg://"
             )
-        from . import accounts, store, sync
+        from . import accounts, store
 
         store.initialize()
         if not accounts.PUBLIC:
             accounts.setup()
-        if not {"credit", "benchmarks"}.issubset(store.market() or {}):
-            print("初次启动，正在采集公开数据…", flush=True)
-            try:
-                sync.sync()
-            except sync.SourcesUnavailable as exc:
-                print(str(exc), flush=True)
         uvicorn.run(
             "server.main:app",
             host="127.0.0.1",

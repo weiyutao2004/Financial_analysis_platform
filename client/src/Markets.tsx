@@ -482,8 +482,8 @@ export function Sources({ m }: { m: Market }) {
       r,
     })),
   );
-  const reports = catalog.map((x) => x.r);
-  const valid = (s: string) => ["已校验", "格式通过"].includes(s);
+  const reports = catalog.map((x) => x.r).filter((r) => r.state !== "未启用");
+  const valid = (s: string) => ["已校验", "格式通过", "未启用"].includes(s);
   const shown = catalog.filter(
     ({ scope, label, k, r, check }) =>
       (group === "all" ||
@@ -592,11 +592,24 @@ export function Sources({ m }: { m: Market }) {
                             : "warn")
                       }
                     >
-                      {tr(check?.status ?? r.state)}
+                      {tr(
+                        "updating" in r && r.updating
+                          ? "正在补全"
+                          : (check?.status ?? r.state),
+                      )}
                     </span>
                     {scope === "rates" && "source" in r && (
                       <small className="source-reason">
-                        {r.source} {r.fallback && "· " + r.fallback}{" "}
+                        {tr(r.source)}{" "}
+                        {r.success && (
+                          <>
+                            {" "}
+                            · {tr("最近成功采集")}{" "}
+                            {time(new Date(r.success * 1000).toISOString())}
+                          </>
+                        )}{" "}
+                        {r.missingYears?.join(" / ")}{" "}
+                        {r.fallback && "· " + r.fallback}{" "}
                         {r.gaps > 0 && " · " + r.gaps + " 期待核对"}
                         {!!r.checked && (
                           <>

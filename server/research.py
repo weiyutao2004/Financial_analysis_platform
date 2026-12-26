@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import math
+import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
@@ -253,18 +254,29 @@ def parse_archive(futures, spot, today):
     return contracts, fx
 
 
-def fetch_source(key, sources=SOURCES, limit=None):
+def fetch_source(
+    key,
+    sources=SOURCES,
+    limit=None,
+    *,
+    client=None,
+    timeout=12,
+    deadline=None,
+    retry_after=None,
+):
     limit = limit or (30_000_000 if key == "cny" else 6_000_000)
     headers = {"User-Agent": "Mozilla/5.0"}
     if key in CNY:
         headers["Referer"] = f"https://fundf10.eastmoney.com/jjjz_{key}.html"
     try:
-        with httpx.stream(
-            "GET", sources[key][1], headers=headers, timeout=12
+        with (client or httpx).stream(
+            "GET", sources[key][1], headers=headers, timeout=timeout
         ) as response:
             response.raise_for_status()
             buf = bytearray()
             for block in response.iter_bytes():
+                if deadline and time.monotonic() >= deadline:
+                    return b"", None, "采集超时"
                 buf.extend(block)
                 if len(buf) > limit:
                     raise ValueError(f"数据超过 {limit / 1e6:g} MB")
@@ -276,6 +288,8 @@ def fetch_source(key, sources=SOURCES, limit=None):
     except httpx.ProxyError as e:
         error = "代理拒绝访问（403）" if "403" in str(e) else "代理连接失败"
     except httpx.HTTPStatusError as e:
+        if retry_after is not None and e.response.status_code in (429, 503):
+            retry_after(e.response.headers.get("Retry-After", ""))
         error = f"HTTP {e.response.status_code}"
     except httpx.HTTPError as e:
         error = type(e).__name__

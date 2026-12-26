@@ -74,3 +74,55 @@ def test_curves_bound_snapshot_and_rights(researchers, monkeypatch):
     assert anon.get(url, headers=h).json()["rates"]["series"]["EFFR"] == {d: 4.35}
     monkeypatch.setenv("BOND_ICE_ENABLED", "1")
     assert code in store.market(snap)["rates"]["series"]
+
+
+def test_health_admin_only_defaults_restart_and_ice(site, monkeypatch):
+    host, new = site
+    admin = new("admin")
+    user = new("alice")
+    url = "/api/admin/rates"
+    monkeypatch.setenv("BOND_PUBLIC", "1")
+    monkeypatch.delenv("BOND_ICE_ENABLED", raising=False)
+    assert host.get(url).status_code == 401
+    assert (
+        user.get(url).status_code
+        == user.post(url + "/run", json={"mode": "fill"}).status_code
+        == 403
+    )
+    assert user.put(url, json={}).status_code == 403
+    first = admin.get(url).json()
+    assert first["config"] == first["defaults"]
+    cfg = first["config"]
+    assert (
+        not first["ice"]
+        and cfg["fred"] == 2
+        and cfg["read"] == 30
+        and cfg["first"] == 15
+    )
+    assert sum(r["state"] == "未启用" for r in first["reports"].values()) == 30
+    body = {"revision": 0, "config": dict(cfg, ice=True, fred=3, read=36, maxAge=7)}
+    assert admin.put(url, json=body).status_code == 422
+    body["confirmed"] = True
+    saved = admin.put(url, json=body).json()
+    assert saved["ice"] and saved["revision"] == 1
+    from server import rate_config
+
+    assert rate_config.read()[0].read == 36
+    assert admin.put(url, json=body).status_code == 409
+    assert (
+        admin.put(url, json={"revision": 1, "config": dict(cfg, fred=4)}).status_code
+        == 422
+    )
+    assert (
+        admin.put(
+            url, json={"revision": 1, "config": dict(cfg, first=120, second=10)}
+        ).status_code
+        == 422
+    )
+    assert (
+        admin.post(url + "/run", json={"mode": "one", "key": "not-a-key"}).status_code
+        == 422
+    )
+    assert admin.post(url + "/run", json={"mode": "fill"}).is_success
+    assert admin.post(url + "/run", json={"mode": "fill"}).status_code == 409
+    assert admin.put(url, json={"revision": 1, "config": cfg}).json()["config"] == cfg

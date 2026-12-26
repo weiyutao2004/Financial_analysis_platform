@@ -41,11 +41,10 @@ def fresh(cfg):
     obj = etf.read()
     if any(c not in obj["quotes"] for c in cfg.versions):
         raise ValueError("行情未维护")
-    snaps = store.versions()
     return cfg.model_copy(
         update={
             "versions": {c: obj["quotes"][c]["version"] for c in cfg.versions},
-            "snapshot": snaps[0]["id"] if snaps else None,
+            "snapshot": store.core_snapshot(),
         }
     )
 

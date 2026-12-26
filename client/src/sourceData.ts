@@ -190,6 +190,8 @@ export function matches(rows: Observation[], text: string) {
 
 // The catalog describes the upstream batches. Observation exports contain the normalized rows.
 export function sourceCatalog(m: Market) {
+  const iso = (ts?: number) =>
+    ts ? new Date(ts * 1000).toISOString() : undefined;
   const groups = [
     ["债券与汇率", m.reports, "market"],
     ["信用债", m.credit?.reports ?? {}, "credit"],
@@ -209,6 +211,15 @@ export function sourceCatalog(m: Market) {
       "采集条数",
       "文件 SHA-256",
       "上游链接",
+      ...(m.rates
+        ? [
+            "最近尝试（UTC）",
+            "最近成功采集（UTC）",
+            "下次重试（UTC）",
+            "同组空缺",
+            "备源说明",
+          ]
+        : []),
       ...(m.quality
         ? [
             "检查日（UTC）",
@@ -222,9 +233,10 @@ export function sourceCatalog(m: Market) {
     ...groups.flatMap(([group, reports, scope]) =>
       Object.entries(reports).map(([key, r]) => {
         const check = m.quality?.rows[scope + "." + key];
+        const detail = scope === "rates" ? m.rates?.reports[key] : undefined;
         return [
           m.id,
-          m.asof,
+          scope === "rates" ? m.asof : (m.market_asof ?? m.asof),
           group,
           r.name,
           r.state,
@@ -232,6 +244,15 @@ export function sourceCatalog(m: Market) {
           r.count,
           r.sha256,
           r.url,
+          ...(m.rates
+            ? [
+                iso(detail?.attempt),
+                iso(detail?.success),
+                iso(detail?.retry),
+                detail?.gaps,
+                detail?.fallback,
+              ]
+            : []),
           ...(m.quality
             ? [
                 m.quality.asof,

@@ -153,8 +153,9 @@ export function USCredit({
       {m.rates && !m.rates.ice ? (
         <Panel title="美国公司债">
           <p>
-            当前服务器未开启 ICE 指数。请管理员核对数据授权后设置
-            BOND_ICE_ENABLED=1，重启并同步行情。
+            {tr(
+              "当前服务器未开启 ICE 指数。管理员可在确认授权后前往「行情健康与参数」启用。",
+            )}
           </p>
         </Panel>
       ) : (
@@ -377,8 +378,10 @@ export function RateShelf({
                     </b>
                     {v && <Spark values={v.points} />}
                     <small>
-                      {r.last ?? tr("不可用")}{" "}
-                      {v && state !== "格式通过" && <em>{tr(state)}</em>}
+                      {r.last ?? ""}{" "}
+                      {(r.updating || state !== "格式通过") && (
+                        <em>{tr(r.updating ? "正在补全" : state)}</em>
+                      )}
                     </small>
                   </button>
                 );
@@ -386,8 +389,8 @@ export function RateShelf({
             </div>
             {!available.length && (
               <p className="warning">
-                {reports[keys[0]].error}　可由管理员导入授权
-                CSV。缺失序列不会按零值处理。
+                {tr(reports[keys[0]].error || reports[keys[0]].state)}
+                　可由管理员导入授权 CSV。缺失序列不会按零值处理。
               </p>
             )}
           </>

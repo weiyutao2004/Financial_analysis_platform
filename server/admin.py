@@ -177,7 +177,9 @@ def revision(body: Revision, request: Request):
                 "dataset": None if body.restore else body.scope + "/" + body.code,
                 "count": len(changes),
             }
-            result["id"] = store.save_market(s)["id"]
+            result["id"] = store.save_market(s, kind="revision", expected=body.base)[
+                "id"
+            ]
         return result
     finally:
         refresh_lock.release()

@@ -69,7 +69,7 @@ function App({
   const list = navigation(user.role);
   const pages: string[] = list.map((r) => r.page);
   const following: string[] = list
-    .filter((r) => r.prefix === "market" && r.page !== "数据源")
+    .filter((r) => r.prefix === "market")
     .map((r) => r.page);
   const [targetEtf, findEtf] = useState<{ code: string }>();
   const [account, pickAccount] = useState<PaperEntry>();
@@ -493,6 +493,14 @@ function App({
               />
             </div>
           )}
+          {follows &&
+            market?.market_asof &&
+            ["repair", "backfill"].includes(market.publication_type ?? "") && (
+              <small className="strategy-info">
+                {tr("本次仅更新利率数据，其他行情采集于")}{" "}
+                {time(market.market_asof)} · UTC+8
+              </small>
+            )}
           {follows && failed && (
             <p className="warning">
               {tr("自动检查快照失败，保留当前数据，稍后重试。")}

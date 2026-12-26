@@ -8,12 +8,20 @@ import csv
 import hashlib
 import io
 import json
-import os
-from concurrent.futures import ThreadPoolExecutor
+import random
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
+from threading import Lock
+from urllib.parse import urlsplit
 
+import httpx
+
+from . import treasury_real
+from .rate_config import Policy
 from .research import day, fetch_source, number
 
 RAW = "https://raw.githubusercontent.com/"
@@ -48,10 +56,10 @@ MONEY = {
     "Shibor 1Y": "shibor_1y",
 }
 NY = "https://markets.newyorkfed.org/api/rates/"
-REAL = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml?data=daily_treasury_real_yield_curve&field_tdr_date_value=all"
+REAL = treasury_real.URL
 LPR = "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPTA_WEB_RATE&pageSize=200&columns=ALL"
 ETF = ("SHY", "IEF", "TLT", "LQD", "HYG")
-TIPS = (5, 7, 10, 20, 30)
+TIPS = treasury_real.TERMS
 
 
 @dataclass(frozen=True)
@@ -68,10 +76,7 @@ class Spec:
 
 
 def enabled():
-    return (
-        os.getenv("BOND_ICE_ENABLED", "0" if os.getenv("BOND_PUBLIC") == "1" else "1")
-        == "1"
-    )
+    return Policy().ice_enabled()
 
 
 def catalog(ice: bool):
@@ -276,11 +281,139 @@ def parse(raw, k, url, spec, today):
     return rows
 
 
-def refresh(previous, today, folder: Path, ice=None):
+class Transport:
+    """One connection pool per batch. Reserve separate capacity for FRED."""
+
+    def __init__(self, policy, stop=None, client=None):
+        self.policy = policy
+        self.stop = stop
+        self.client = client or httpx.Client()
+        self.deadline = time.monotonic() + policy.budget
+        self.blocked = {}
+        self.lock = Lock()
+
+    def wait(self, seconds):
+        if seconds >= self.deadline - time.monotonic():
+            return False
+        if self.stop:
+            return not self.stop.wait(max(0, seconds))
+        if seconds > 0:
+            time.sleep(seconds)
+        return True
+
+    def load(self, url):
+        cfg = self.policy
+        host = urlsplit(url).hostname
+
+        def throttle(header):
+            try:
+                delay = (
+                    float(header)
+                    if header.isdigit()
+                    else parsedate_to_datetime(header).timestamp() - time.time()
+                )
+            except (OverflowError, TypeError, ValueError):
+                delay = cfg.backoff
+            with self.lock:
+                self.blocked[host] = max(
+                    self.blocked.get(host, 0), time.monotonic() + max(0, delay)
+                )
+
+        result = b"", None, "采集时限或上游限流"
+        for i in range(cfg.retries + 1):
+            if i and not self.wait(
+                cfg.backoff * 2 ** (i - 1) + random.uniform(0, 0.75)
+            ):
+                return result
+            while True:
+                delay = self.blocked.get(host, 0) - time.monotonic()
+                if not self.wait(max(0, delay)):
+                    return result
+                if delay <= 0:
+                    break
+            remaining = max(0.01, self.deadline - time.monotonic())
+            timeout = httpx.Timeout(
+                min(cfg.read, remaining), connect=min(cfg.connect, remaining)
+            )
+            result = fetch_source(
+                "rate",
+                {"rate": ("", url)},
+                limit=15_000_000,
+                client=self.client,
+                timeout=timeout,
+                deadline=self.deadline,
+                retry_after=throttle,
+            )
+            error = result[2]
+            if not error or not (
+                error
+                in {
+                    "HTTP 408",
+                    "HTTP 429",
+                    "代理连接失败",
+                    "ReadError",
+                    "ConnectError",
+                    "RemoteProtocolError",
+                    "WriteError",
+                }
+                or error.endswith("Timeout")
+                or error.startswith("HTTP 5")
+            ):
+                return result
+        return result
+
+    def batches(self, requests, annual=None):
+        # URLs shared by several tenors are fetched only once.
+        bodies = {}
+        pending = {k: set(urls) for k, urls in requests.items()}
+        with (
+            self.client,
+            ThreadPoolExecutor(self.policy.fred) as fred,
+            ThreadPoolExecutor(self.policy.parallel) as other,
+        ):
+            futures = {}
+            for url in dict.fromkeys(url for urls in requests.values() for url in urls):
+                if url == "file":
+                    continue
+                pool = fred if url.startswith(FRED) else other
+                futures[
+                    pool.submit(annual)
+                    if url == REAL and annual
+                    else pool.submit(self.load, url)
+                ] = url
+            for k, urls in pending.items():
+                if urls == {"file"}:
+                    yield k, bodies
+            for task in as_completed(futures):
+                url = futures[task]
+                try:
+                    bodies[url] = task.result()
+                except (OSError, httpx.HTTPError, ValueError) as exc:
+                    bodies[url] = (b"", None, type(exc).__name__)
+                for k, urls in pending.items():
+                    if url in urls:
+                        urls.remove(url)
+                        if not urls:
+                            yield k, bodies
+
+
+def refresh(
+    previous,
+    today,
+    folder: Path,
+    ice=None,
+    *,
+    keys=None,
+    policy=None,
+    progress=None,
+    stop=None,
+    review=False,
+):
     from xml.etree.ElementTree import ParseError
 
     old = previous or {}
-    specs = catalog(enabled() if ice is None else ice)
+    policy = policy or Policy()
+    specs = catalog(policy.ice_enabled() if ice is None else ice)
     result = {
         "series": {},
         "reports": {},
@@ -290,21 +423,35 @@ def refresh(previous, today, folder: Path, ice=None):
         k: folder / (k + ".csv") for k in specs if (folder / (k + ".csv")).is_file()
     }
 
-    def load(url):
-        return fetch_source("rate", {"rate": ("", url)}, limit=15_000_000)
+    selected = set(specs) if keys is None else set(keys) & specs.keys()
+    for k in specs.keys() - selected:
+        if k in old.get("reports", {}):
+            result["series"][k] = old.get("series", {}).get(k, {})
+            result["reports"][k] = dict(old["reports"][k])
+    requests = {
+        k: (("file",) if k in files else s.urls)
+        for k, s in specs.items()
+        if k in selected
+    }
+    transport = Transport(policy, stop)
 
-    urls = list(
-        dict.fromkeys(url for k, s in specs.items() if k not in files for url in s.urls)
-    )
-    with ThreadPoolExecutor(8) as pool:
-        bodies = dict(zip(urls, pool.map(load, urls), strict=True))
-    for k, s in specs.items():
+    def annual():
+        return (
+            treasury_real.gather(transport.load, folder, today, policy, review),
+            None,
+            "",
+        )
+
+    for k, bodies in transport.batches(requests, annual):
+        s = specs[k]
         prior = old.get("series", {}).get(k, {})
         meta = old.get("reports", {}).get(k, {})
         best = None
+        years = {}
+        missing = []
         checks = {}
         errors = []
-        for url in ("file",) if k in files else s.urls:
+        for url in requests[k]:
             try:
                 if url == "file":
                     if files[k].stat().st_size > 6000000:
@@ -316,15 +463,34 @@ def refresh(previous, today, folder: Path, ice=None):
                     if error:
                         errors.append(error)
                         continue
-                batch = parse(data, k, url, s, today)
+                if url == REAL:
+                    batch, years, missing = data[k]
+                    if not batch:
+                        raise ValueError(" / ".join(missing) or "年度数据缺失")
+                    digest = treasury_real.digest(years)
+                else:
+                    batch = parse(data, k, url, s, today)
                 if k.startswith("BAML"):
                     checks[url] = batch
                 first, end = min(batch), max(batch)
-                if prior and end < max(prior):
+                if url == REAL and prior:
+                    # Historical partitions are allowed to be disjoint. A partial
+                    # update must never masquerade as a current observation.
+                    if end < max(prior) and not (batch.keys() - prior.keys()):
+                        raise ValueError("最新日期倒退")
+                    for y in years:
+                        common = [
+                            d
+                            for d in prior
+                            if d.startswith(y + "-") and first <= d <= end
+                        ]
+                        if len(set(common) & batch.keys()) < 0.95 * len(common):
+                            raise ValueError("年度重叠历史缺失")
+                elif prior and end < max(prior):
                     raise ValueError("最新日期倒退")
                 overlap = [d for d in prior if d >= first]
                 if (
-                    url != "file"
+                    url not in ("file", REAL)
                     and prior
                     and (
                         not overlap
@@ -332,7 +498,16 @@ def refresh(previous, today, folder: Path, ice=None):
                     )
                 ):
                     raise ValueError("重叠历史缺失")
-                if not best or end > best[0]:
+                if (
+                    not best
+                    or end > best[0]
+                    or (
+                        best[3] == REAL
+                        and missing
+                        and end == best[0]
+                        and len(batch) > len(best[1])
+                    )
+                ):
                     best = (end, batch, digest, url)
             except (
                 ValueError,
@@ -363,6 +538,7 @@ def refresh(previous, today, folder: Path, ice=None):
         if best:
             end, batch, digest, url = best
             rows = dict(sorted((prior | batch).items()))
+            end = max(rows)
             source = (
                 "本地 CSV"
                 if url == "file"
@@ -372,7 +548,7 @@ def refresh(previous, today, folder: Path, ice=None):
             )
             state = (
                 "已过期"
-                if (today - date.fromisoformat(end)).days > s.limit
+                if (today - date.fromisoformat(end)).days > policy.limit(k)
                 else "格式通过"
             )
             error = ""
@@ -383,13 +559,24 @@ def refresh(previous, today, folder: Path, ice=None):
             digest = meta.get("sha256")
             state = "缓存" if prior else "不可用"
             error = " / ".join(dict.fromkeys(errors))[:160] or "缺少序列"
+        if k.startswith("TIPS") and (not best or url != REAL):
+            years = meta.get("years", {})
+            if best:
+                missing = []
         result["series"][k] = rows
         result["reports"][k] = {
             "name": s.name,
             "group": s.group,
             "label": s.label,
             "unit": s.unit,
-            "url": url if url != "file" else s.urls[0],
+            "url": (url if url != "file" else s.urls[0]).replace(
+                "{year}", str(today.year)
+            ),
+            **(
+                {"years": years, "missingYears": missing}
+                if k.startswith("TIPS")
+                else {}
+            ),
             "source": source,
             "count": len(rows),
             "first": min(rows, default=None),
@@ -397,15 +584,21 @@ def refresh(previous, today, folder: Path, ice=None):
             "state": state,
             "error": error,
             "sha256": digest,
-            "limit": s.limit,
+            "limit": policy.limit(k),
             "checked": checked,
             "conflicts": conflicts,
             "fallback": errors[0] if best and errors and url.startswith(RAW) else "",
             "gaps": 0,
         }
+        if progress:
+            progress(k, rows, result["reports"][k])
+    for field in ("series", "reports"):
+        result[field] = {k: result[field][k] for k in specs if k in result[field]}
     # Calendar peers are only a diagnostic. Never infer absent observations from another index.
     for group in {s.group for s in specs.values()}:
-        keys = [k for k, s in specs.items() if s.group == group and result["series"][k]]
+        keys = [
+            k for k, s in specs.items() if s.group == group and result["series"].get(k)
+        ]
         if len(keys) < 2 or group in ("中国货币市场", "美国货币市场"):
             continue
         dates = set().union(*(result["series"][k] for k in keys))
@@ -421,9 +614,9 @@ def refresh(previous, today, folder: Path, ice=None):
     return result
 
 
-def visible(panel):
+def visible(panel, policy=None):
     """An operator can turn ICE publication off even for archived snapshots."""
-    if enabled():
+    if (policy or Policy()).ice_enabled():
         return panel
     return {
         "ice": False,
@@ -556,10 +749,20 @@ def advisor_data(m):
 
 def probe():
     """One-off availability test. Never publish a snapshot or advance a ledger."""
+    from sqlalchemy import inspect
+
+    from . import rate_config, store
+
+    policy = (
+        rate_config.read()[0]
+        if inspect(store.engine).has_table("rate_settings")
+        else Policy()
+    )
     panel = refresh(
         None,
         datetime.now(UTC).date(),
         Path(__file__).resolve().parents[1] / "data" / "rates",
+        policy=policy,
     )
     if not panel["ice"]:
         print("ICE 未启用，跳过美国公司债。")

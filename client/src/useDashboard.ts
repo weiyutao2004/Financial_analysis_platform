@@ -131,7 +131,8 @@ export function useLatestMarket(base: Market | undefined, enabled: boolean) {
     (!base ||
       latest.id > base.id ||
       (latest.id === base.id &&
-        (latest.quality?.asof ?? "") > (base.quality?.asof ?? "")))
+        ((latest.quality?.asof ?? "") > (base.quality?.asof ?? "") ||
+          latest.rateStamp !== base.rateStamp)))
       ? latest
       : base;
   useEffect(() => {
@@ -142,16 +143,18 @@ export function useLatestMarket(base: Market | undefined, enabled: boolean) {
       if (stopped || pending || document.hidden) return;
       pending = true;
       try {
-        const { id, today } = await api<{ id: number | null; today: string }>(
-          "market/latest",
-          undefined,
-          "GET",
-          AbortSignal.timeout(8000),
-        );
+        const { id, today, rateStamp } = await api<{
+          id: number | null;
+          today: string;
+          rateStamp?: string;
+        }>("market/latest", undefined, "GET", AbortSignal.timeout(8000));
         if (
           !stopped &&
           id &&
-          (!current || id > current.id || current.quality?.asof !== today)
+          (!current ||
+            id > current.id ||
+            current.quality?.asof !== today ||
+            current.rateStamp !== rateStamp)
         ) {
           const next = await api<Market>(
             "market",
@@ -178,7 +181,13 @@ export function useLatestMarket(base: Market | undefined, enabled: boolean) {
       document.removeEventListener("visibilitychange", check);
       window.removeEventListener("online", check);
     };
-  }, [enabled, pinned, current?.id, current?.quality?.asof]);
+  }, [
+    enabled,
+    pinned,
+    current?.id,
+    current?.quality?.asof,
+    current?.rateStamp,
+  ]);
   return {
     latest: pinned ? base : current,
     failed: enabled && !pinned && failed,

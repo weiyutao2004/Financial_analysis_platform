@@ -59,7 +59,7 @@ def quotes(m, pair):
     data = exchange_rates(
         m.get("onshore", {}).get("series", {}), pair["origin"], pair["target"]
     )
-    cutoff = m["asof"][:10]
+    cutoff = m.get("market_asof", m["asof"])[:10]
     return {
         d: v
         for d, v in sorted(data.items())

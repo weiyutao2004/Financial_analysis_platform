@@ -57,7 +57,7 @@ def sample(cfg, m):
         not cfg.start
         or not cfg.end
         or cfg.end <= cfg.start
-        or cfg.end.isoformat() > m["asof"][:10]
+        or cfg.end.isoformat() > m.get("market_asof", m["asof"])[:10]
     ):
         raise ValueError("请选择快照范围内的起止日期")
     for origin, target in pairs:
@@ -368,10 +368,10 @@ def get(request, ident):
 
 @router.get("/latest")
 def latest():
-    versions = store.versions()
-    if not versions:
+    current = store.core_snapshot()
+    if not current:
         raise HTTPException(404, "尚无行情，请先同步数据")
-    return versions[0]["id"]
+    return current
 
 
 @router.get("/{ident}")

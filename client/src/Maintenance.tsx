@@ -1,6 +1,7 @@
 import { useRef, useState, useEffect } from "react";
 import { Clock3, RefreshCw } from "lucide-react";
 import { api, Panel, Metrics, fmt, time } from "./common";
+import { RateMaintenance } from "./RateMaintenance";
 import { tr } from "./i18n";
 type Pair = {
   symbol: string;
@@ -145,6 +146,7 @@ type Compare = {
   delta?: number;
 };
 export function Maintenance() {
+  const [rates, openRates] = useState(false);
   const [comparison, compare] = useState<Compare[]>([]);
   const [report, show] = useState<Report>(),
     [draft, edit] = useState<Config>(),
@@ -284,6 +286,17 @@ export function Maintenance() {
       />
     </label>
   );
+  if (rates)
+    return (
+      <RateMaintenance
+        schedule={
+          report.config.snapshots && report.config.enabled
+            ? report.config.snapshotAt + " UTC+8"
+            : tr("未启用")
+        }
+        back={() => openRates(false)}
+      />
+    );
   return (
     <div className="stack maintenance">
       <div className="toolbar">
@@ -291,6 +304,9 @@ export function Maintenance() {
           {tr("自动维护")} <span>{tr("北京时间")} · UTC+8</span>
         </div>
         <div className="tools">
+          <button className="primary" onClick={() => openRates(true)}>
+            {tr("行情健康与参数")}
+          </button>
           <button
             disabled={busy || !report.symbols.length}
             onClick={() => send("compare")}

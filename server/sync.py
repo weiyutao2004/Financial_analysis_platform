@@ -1,7 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
-from . import benchmarks, credit, local_funds, onshore, quality, rate_data, store
+from . import benchmarks, credit, local_funds, onshore, quality, rate_jobs, store
 from .market import refresh
 from .research import refresh_research
 
@@ -11,7 +11,7 @@ class SourcesUnavailable(RuntimeError):
 
 
 def publish(data, old):
-    if old and not any(
+    if not any(
         r.get("count") and not r.get("error") and r.get("state") != "历史档案"
         for group in quality.GROUPS
         if group != "rates"
@@ -20,7 +20,7 @@ def publish(data, old):
         .values()
     ):
         raise SourcesUnavailable("所有可更新来源均未取得数据，已保留原快照")
-    return store.save_market(data)
+    return store.save_market(data, expected=(old or {}).get("id", 0))
 
 
 def sync():
@@ -28,9 +28,7 @@ def sync():
     data = refresh(old)
     today = datetime.fromisoformat(data["asof"]).date()
     with ThreadPoolExecutor(3) as pool:
-        extra = pool.submit(
-            rate_data.refresh, old.get("rates"), today, store.root / "data" / "rates"
-        )
+        extra = pool.submit(rate_jobs.daily, old, today)
         rates = pool.submit(benchmarks.refresh, old.get("benchmarks"), today)
         curves = pool.submit(credit.refresh, old.get("credit"), today)
         data["research"] = refresh_research(old.get("research"), today)
@@ -42,7 +40,13 @@ def sync():
         data["credit"] = curves.result()
         data["benchmarks"] = rates.result()
     data["checks"].extend(credit.benchmarks(data))
-    return publish(data, old)
+    try:
+        result = publish(data, old)
+    except (SourcesUnavailable, store.ChangedSnapshot) as exc:
+        rate_jobs.finish(old.get("id", 0), str(exc))
+        raise
+    rate_jobs.finish(result["id"])
+    return result
 
 
 if __name__ == "__main__":

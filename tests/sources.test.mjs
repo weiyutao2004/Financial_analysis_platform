@@ -165,3 +165,35 @@ test("freshness export keeps original and evaluated statuses distinct", () => {
   assert.equal(row[4], "缓存");
   assert.deepEqual(row.slice(-5, -1), ["2026-12-20", "已过期", 12, 5]);
 });
+
+test("a rate repair keeps the core timestamp and exposes retry and source diagnostics", () => {
+  const m = {
+    ...market,
+    market_asof: "2026-12-01",
+    asof: "2026-12-02",
+    rates: {
+      reports: {
+        TIPS5: {
+          name: "TIPS",
+          state: "缓存",
+          last: "2026-11-26",
+          count: 10,
+          retry: 10,
+          success: 1,
+          gaps: 2,
+          fallback: "HTTP 503",
+        },
+      },
+    },
+  };
+  const [header, ...rows] = sourceCatalog(m);
+  assert.ok(rows.every((r) => r.length === header.length));
+  const rate = rows.find((r) => r[3] === "TIPS");
+  assert.equal(rate[1], m.asof);
+  assert.equal(rows.find((r) => r[3] !== "TIPS")[1], m.market_asof);
+  assert.equal(
+    rate[header.indexOf("下次重试（UTC）")],
+    "1970-01-01T00:00:10.000Z",
+  );
+  assert.equal(rate[header.indexOf("备源说明")], "HTTP 503");
+});
