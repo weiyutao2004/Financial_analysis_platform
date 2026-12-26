@@ -11,6 +11,15 @@ import { EtfDesk, etfPages } from "./EtfDesk";
 import { EtfAdmin } from "./EtfAdmin";
 
 import { EtfPaper } from "./EtfPaper";
+import { RateCompare } from "./RateCompare";
+import {
+  Government,
+  type Region,
+  Money,
+  USCredit,
+  RateShelf,
+} from "./RateMarkets";
+import { Tabs } from "./common";
 import { Credit } from "./Credit";
 import { watchKeys, toggleKey } from "./watchlist";
 import { Workbench, FxMarket, dollarEuro } from "./FxMarket";
@@ -65,6 +74,8 @@ function App({
   const [targetEtf, findEtf] = useState<{ code: string }>();
   const [account, pickAccount] = useState<PaperEntry>();
   const [project, openProject] = useState<Project>();
+  const [region, changeRegion] = useState<Region>("中国");
+  const us = region === "美国";
   const [fund, choose] = useState("");
   const [charts, setCharts] = useState({ bonds: "", futures: "" });
   const [spotPage, showSpotPage] = useState(0);
@@ -198,6 +209,7 @@ function App({
     go("研究助手");
   };
   const showChart = (t: string) => {
+    if (!t.startsWith("SGX-")) changeRegion(t === "美国国债" ? "美国" : "中国");
     go(t.startsWith("SGX-") ? "离岸行情" : "行情 K 线");
     setCharts({ ...charts, [t.startsWith("SGX-") ? "futures" : "bonds"]: t });
   };
@@ -267,6 +279,7 @@ function App({
       <Navigation
         {...{ tools, user, go, quote, history, current, list }}
         etf={(code) => {
+          changeRegion("中国");
           findEtf({ code });
           go("债券 ETF");
         }}
@@ -318,6 +331,41 @@ function App({
       </Navigation>
       <main>
         <div className="content">
+          {current.prefix === "market" && current.section === "利率" && (
+            <div className="region-nav">
+              <Tabs
+                options={["中国", "美国", "中美对比"]}
+                value={active === "中美对比" ? active : region}
+                onChange={(v) => {
+                  if (v === "中美对比") {
+                    go(v);
+                    return;
+                  }
+                  changeRegion(v as Region);
+                  if (active === "中美对比")
+                    go(
+                      history.find(
+                        (p) =>
+                          p !== "中美对比" &&
+                          list.some(
+                            (l) =>
+                              l.page === p &&
+                              l.prefix === "market" &&
+                              l.section === "利率",
+                          ),
+                      ) ?? "市场概览",
+                    );
+                }}
+              />
+              <span className="muted">
+                {active === "中美对比"
+                  ? "同日观测 · 美减中"
+                  : us
+                    ? "USD · 美国市场"
+                    : "CNY · 中国市场"}
+              </span>
+            </div>
+          )}
           {active === "策略授权" && <Permissions />}
           {index && (
             <AccountsDesk
@@ -396,8 +444,22 @@ function App({
               }}
             />
           )}
+          {active === "债券 ETF" && us && market && (
+            <div className="stack">
+              <RateShelf
+                m={market}
+                group="美国债券 ETF"
+                title="美国债券 ETF · 收盘价"
+                note="SHY、IEF、TLT 跟踪美国国债，LQD 和 HYG 跟踪公司债。美元收盘价仅供观察，不作为含分红总回报或境内 ETF 模拟成交价格。"
+              />
+            </div>
+          )}
           {(etf || history.some((v) => etfPages.includes(v))) && (
-            <Activity mode={etf ? "visible" : "hidden"}>
+            <Activity
+              mode={
+                etf && !(active === "债券 ETF" && us) ? "visible" : "hidden"
+              }
+            >
               <EtfDesk
                 target={targetEtf}
                 project={(symbol, benchmark) => {
@@ -517,11 +579,13 @@ function App({
                             go(dest);
                           }}
                           showAA={() => {
+                            changeRegion("中国");
                             openCredit((n) => n + 1);
                             go("信用债");
                           }}
                           recent={recent}
                           findEtf={(code) => {
+                            changeRegion("中国");
                             findEtf({ code });
                             go("债券 ETF");
                           }}
@@ -588,7 +652,15 @@ function App({
                           open={open}
                         />
                       )}
-                      {page === "信用债" && (
+                      {page === "货币市场" && <Money m={market} us={us} />}
+                      {page === "信用债" && us && (
+                        <USCredit
+                          m={market}
+                          go={go}
+                          analyze={() => research({ pair, topic: "bonds" })}
+                        />
+                      )}
+                      {page === "信用债" && !us && (
                         <Credit
                           analyze={() => research({ pair, topic: "bonds" })}
                           key={creditId}
@@ -605,9 +677,39 @@ function App({
                           initial={charts.futures}
                         />
                       )}
-                      {page === "市场概览" && <Overview m={market} go={go} />}
+                      {page === "中美对比" && (
+                        <RateCompare m={market} session={session} />
+                      )}
+                      {page === "市场概览" && (
+                        <>
+                          <Government m={market} region={region} />
+                          <Overview
+                            key={region}
+                            m={market}
+                            go={go}
+                            us={us}
+                            change={changeRegion}
+                          />
+                        </>
+                      )}
                       {page === "收益率曲线" && (
-                        <Curves m={market} showChart={showChart} />
+                        <>
+                          <Curves
+                            key={region}
+                            us={us}
+                            m={market}
+                            showChart={showChart}
+                          />
+                          {us && (
+                            <RateShelf
+                              m={market}
+                              group="美国实际利率"
+                              title="美国国债 · 实际利率（TIPS）"
+                              initial="10 年"
+                              note="美国财政部通胀保值国债平价实际收益率。"
+                            />
+                          )}
+                        </>
                       )}
                       {page === "债券库" && <Library m={market} {...props} />}
                       {page === "单券定价" && (
@@ -650,13 +752,28 @@ function App({
                       {page === "行情 K 线" && (
                         <Candles
                           m={market}
-                          key={charts.bonds}
-                          initial={charts.bonds}
+                          key={region + charts.bonds}
+                          us={us}
+                          initial={
+                            us
+                              ? "美国国债"
+                              : charts.bonds === "美国国债"
+                                ? "中国国债"
+                                : charts.bonds
+                          }
                         />
                       )}
-                      {page === "基准利率" && <Benchmarks m={market} />}
+                      {page === "基准利率" && (
+                        <Benchmarks
+                          key={region}
+                          initial={us ? "USD" : "CNY"}
+                          m={market}
+                        />
+                      )}
                       {page === "货币基金" && (
                         <Funds
+                          key={region}
+                          currency={us ? "USD" : "CNY"}
                           m={market}
                           {...desk}
                           startSpot={(code) => {
@@ -691,6 +808,7 @@ function App({
                             open={(code) => {
                               if (user.role === "admin") go("ETF 数据维护");
                               else {
+                                changeRegion("中国");
                                 findEtf({ code });
                                 go("债券 ETF");
                               }

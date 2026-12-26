@@ -1,6 +1,6 @@
 import { useState } from "react";
 import {
-  Chart,
+  type Trace,
   Panel,
   Tabs,
   Export,
@@ -9,7 +9,17 @@ import {
   signed,
   type Market,
 } from "./common";
-import { creditCell, creditHistory, grades } from "./cross";
+import {
+  creditCell,
+  creditHistory,
+  grades,
+  sameDayDifference,
+  rollingWindow,
+  creditMetrics,
+  creditValues,
+} from "./cross";
+import { Dialog } from "./Dialog";
+import { RateTrend, Spark } from "./RateTrend";
 import { SourceActions } from "./SourceActions";
 
 export function Credit({
@@ -26,15 +36,27 @@ export function Credit({
   const [term, select] = useState(3);
   const [metric, show] = useState("信用利差");
   const [year, period] = useState("3 年");
-  const [span, zoom] = useState("近半年");
+  const [bands, showBands] = useState(false);
+  const [detail, open] = useState(false);
+  const [mode, align] = useState("共同观测日");
   const history = creditHistory(m, base);
-  const { dates, present, data } = history;
-  const end = dates.at(-1);
+  const { present, data } = history;
+  const latest = mode === "最新可用" || !history.dates.length;
   const tenors = m.credit?.tenors ?? [];
   const years = parseInt(year);
+  const perGrade = Object.fromEntries(
+    present.map((g) => [g, latest ? creditHistory(m, base, g) : history]),
+  );
+  const active = present.filter((g) => perGrade[g].dates.length);
   const lookup = (g: string, t: number) =>
-    creditCell(history, base, g, tenors.indexOf(t), years);
-  const cell = lookup(present.includes(grade) ? grade : present[0], term);
+    perGrade[g] && creditCell(perGrade[g], base, g, tenors.indexOf(t), years);
+  const cell = lookup(active.includes(grade) ? grade : active[0], term);
+  const dates = cell?.dates ?? [],
+    end = dates.at(-1);
+  const rates = (v: NonNullable<typeof cell>, t: number, key = v.grade) =>
+    v.dates.map((d) => data[key][d][tenors.indexOf(t)]);
+  const values = (v: NonNullable<typeof cell>, t: number) =>
+    creditValues(v, rates(v, t), metric, years);
   const display = (v: ReturnType<typeof lookup>) => {
     if (!v) return "—";
     if (metric === "到期收益率") return fmt(v.rate, 4) + "%";
@@ -50,6 +72,11 @@ export function Credit({
   );
   const controls = (
     <div className="tools">
+      <Tabs
+        options={["共同观测日", "最新可用"]}
+        value={latest ? "最新可用" : mode}
+        onChange={align}
+      />
       <span className="muted">利差基准</span>
       <Tabs options={["国债", "国开债"]} value={base} onChange={setBase} />
       <button onClick={analyze}>AI 分析国债利差</button>
@@ -65,10 +92,75 @@ export function Credit({
       </Panel>
     );
   const selected = cell.grade + " · " + term + " 年";
-  const chartDays = dates.slice(
-    -({ 近半年: 122, 近一年: 250, 近三年: 750 }[span] ?? dates.length),
+  const unit = metric === "到期收益率" || metric === "历史分位" ? "%" : "bp";
+  const lines: Trace[] = [
+    {
+      name:
+        metric === "信用利差" ? "对" + base + "利差" : selected + " " + metric,
+      data: values(cell, term),
+      color: "#008a79",
+    },
+  ];
+  if (metric === "到期收益率")
+    lines.push({
+      name: base + " " + term + " 年",
+      data: rates(cell, term, base),
+      color: "#5077c7",
+    });
+  if (bands && metric === "信用利差") {
+    for (const p of [0, 0.1, 0.9])
+      lines.push({
+        name: year + (p ? " P" + p * 100 : " 均值"),
+        dashed: true,
+        data: rollingWindow(dates, cell.points, years, (s) =>
+          p
+            ? s[Math.ceil(s.length * p) - 1]
+            : s.reduce((a, b) => a + b, 0) / s.length,
+        ),
+      });
+  }
+  const trend = (
+    <RateTrend
+      title={selected + "　" + metric + "走势"}
+      unit={unit}
+      precision={metric === "到期收益率" ? 4 : 2}
+      days={dates}
+      lines={lines}
+      extras={[
+        { name: cell.grade + " 到期收益率%", data: rates(cell, term) },
+        { name: base + " 收益率%", data: rates(cell, term, base) },
+        { name: "信用利差bp", data: cell.points },
+      ]}
+      note={
+        <>
+          {metric === "历史分位" &&
+            year + "滚动利差分位，各日仅使用当日及以前的数据。"}{" "}
+          中债曲线公开副本用于估值研究，单券成交、流动性与违约风险需单独评估。
+        </>
+      }
+      actions={
+        <>
+          {metric === "信用利差" && (
+            <label>
+              <input
+                type="checkbox"
+                checked={bands}
+                onChange={(e) => showBands(e.target.checked)}
+              />{" "}
+              滚动均值与分位线
+            </label>
+          )}
+          {!detail && <button onClick={() => open(true)}>展开查看 ↗</button>}
+        </>
+      }
+    />
   );
-  const spread = cell.points.slice(-chartDays.length);
+  const gap = (g: string, b: string) => {
+    const d = history.dates.at(-1);
+    if (!d) return undefined;
+    const j = tenors.indexOf(term);
+    return (data[g][d][j] - data[b][d][j]) * 100;
+  };
   const exportRows = () =>
     download("企业债评级矩阵-" + base + "-" + end, [
       [
@@ -86,12 +178,12 @@ export function Credit({
         year + "分位%",
         "样本数",
       ],
-      ...present.flatMap((g) =>
+      ...active.flatMap((g) =>
         tenors.map((t) => {
           const v = lookup(g, t)!;
           return [
             m.id,
-            end,
+            v.dates.at(-1),
             base,
             g,
             t,
@@ -111,13 +203,18 @@ export function Credit({
     <>
       <div className="toolbar">
         <div className="market-caption">
-          境内企业债　<span>共同观测日　{end}</span>
+          境内企业债　
+          <span>
+            {latest ? "选中观测日" : "共同观测日"}　{end}
+          </span>
         </div>
         {controls}
       </div>
       {stale.length > 0 && (
         <div className="warning">
-          曲线日期或状态有差异，已取共同日期。
+          {latest
+            ? "曲线日期或状态有差异，各评级按自身与基准的同日数据计算。"
+            : "曲线日期或状态有差异，已取共同日期。"}
           {stale.map(([k, r]) => k + " · " + r.state + " " + r.last).join("，")}
         </div>
       )}
@@ -126,18 +223,7 @@ export function Credit({
           title="评级 × 期限"
           actions={
             <>
-              <Tabs
-                options={[
-                  "信用利差",
-                  "到期收益率",
-                  "1 期变化",
-                  "5 期变化",
-                  "21 期变化",
-                  "历史分位",
-                ]}
-                value={metric}
-                onChange={show}
-              />
+              <Tabs options={creditMetrics} value={metric} onChange={show} />
               <Export onClick={exportRows} />
             </>
           }
@@ -160,9 +246,16 @@ export function Credit({
                 {grades.map((g) => (
                   <tr
                     key={g}
-                    className={present.includes(g) ? "" : "unavailable"}
+                    className={active.includes(g) ? "" : "unavailable"}
                   >
-                    <td>{g}</td>
+                    <td>
+                      {g}
+                      {latest && perGrade[g]?.dates.length > 0 && (
+                        <small className="rate-stamp">
+                          {perGrade[g].dates.at(-1)}
+                        </small>
+                      )}
+                    </td>
                     {tenors.map((t) => {
                       const v = lookup(g, t);
                       return (
@@ -192,9 +285,11 @@ export function Credit({
                               onClick={() => {
                                 choose(g);
                                 select(t);
+                                open(true);
                               }}
                             >
-                              {display(v)}
+                              <span>{display(v)}</span>
+                              <Spark values={values(v, t)} />
                             </button>
                           )}
                         </td>
@@ -216,7 +311,8 @@ export function Credit({
             />
           </div>
           <p>
-            底色越深，利差在该评级、该期限的历史中越高。利差等于到期收益率减同期限
+            点击数值展开历史，小图各自缩放，显示近 60
+            期。底色越深，利差在该评级、该期限的历史中越高。利差等于到期收益率减同期限
             {base}收益率。1、5、21
             期分别按共同观测日回看。横线表示缺少曲线，不插值。
           </p>
@@ -226,9 +322,10 @@ export function Credit({
           actions={<span className="tag neutral">对{base}</span>}
         >
           <div className="credit-head">
-            <strong>{fmt(cell.spread)}</strong> bp
+            <strong>{display(cell)}</strong> {unit === "bp" && "bp"}
           </div>
           {[
+            ["信用利差", fmt(cell.spread) + " bp"],
             ["到期收益率", fmt(cell.rate, 4) + "%"],
             ["同期" + base, fmt(cell.ref, 4) + "%"],
             ...[1, 5, 21].map((n) => [
@@ -251,70 +348,69 @@ export function Credit({
           </p>
         </Panel>
       </div>
-      <Panel
-        title={selected + "　信用利差走势"}
-        actions={
-          <>
-            <Tabs
-              options={["近半年", "近一年", "近三年", "全部"]}
-              value={span}
-              onChange={zoom}
-            />
-            <Export
-              onClick={() =>
-                download("企业债-" + selected + "-对" + base, [
-                  [
-                    "日期",
-                    cell.grade + " 到期收益率%",
-                    "同期" + base + "%",
-                    "信用利差bp",
-                  ],
-                  ...chartDays.map((d, i) => [
-                    d,
-                    data[cell.grade][d][tenors.indexOf(term)],
-                    data[base][d][tenors.indexOf(term)],
-                    spread[i],
-                  ]),
-                ])
-              }
-            />
-          </>
-        }
-      >
-        <Chart
-          labels={chartDays}
-          lines={[
-            { name: "对" + base + "利差", data: spread, color: "#376ace" },
-          ]}
-          unit=" bp"
-          height={248}
-        />
-        <p>
-          {chartDays[0]} 至 {end}，共 {chartDays.length}{" "}
-          个共同观测日。中债曲线公开副本用于估值研究，单券成交、流动性与违约风险需单独评估。
-        </p>
-      </Panel>
+      {!detail && trend}
+      {detail && (
+        <Dialog
+          wide
+          title={selected + " · " + base + " · " + end}
+          close={() => open(false)}
+        >
+          <div className="stack">
+            <div className="toolbar">
+              <Tabs options={active} value={cell.grade} onChange={choose} />
+              <select
+                aria-label="期限"
+                value={term}
+                onChange={(e) => select(+e.target.value)}
+              >
+                {tenors.map((t) => (
+                  <option key={t} value={t}>
+                    {t} 年
+                  </option>
+                ))}
+              </select>
+              <Tabs
+                options={["国债", "国开债"]}
+                value={base}
+                onChange={setBase}
+              />
+              <Tabs
+                options={["共同观测日", "最新可用"]}
+                value={latest ? "最新可用" : mode}
+                onChange={align}
+              />
+            </div>
+            <div className="toolbar">
+              <Tabs options={creditMetrics} value={metric} onChange={show} />
+              {(metric === "历史分位" || metric === "信用利差") && (
+                <Tabs
+                  options={["1 年", "3 年", "5 年"]}
+                  value={year}
+                  onChange={period}
+                />
+              )}
+            </div>
+            {trend}
+          </div>
+        </Dialog>
+      )}
+      <CurveCompare m={m} selected={selected} base={base} years={years} />
       <Panel title={term + " 年期 · 评级间利差"}>
         <div className="cross-gaps">
-          {present.length < 2 ? (
+          {active.length < 2 ? (
             <p>需要至少两个可用评级。</p>
           ) : (
-            present.slice(1).map((g, i) => (
+            active.slice(1).map((g, i) => (
               <div key={g}>
                 <small>
-                  {g} 相对 {present[i]}
+                  {g} 相对 {active[i]}
                 </small>
-                <strong>
-                  {fmt(
-                    lookup(g, term)!.spread - lookup(present[i], term)!.spread,
-                  )}{" "}
-                  bp
-                </strong>
+                <strong>{fmt(gap(g, active[i]))} bp</strong>
               </div>
             ))
           )}
         </div>
-        <p>仅比较有数据的评级，跨度可能超过一级。</p>
+        <p>仅比较有数据的评级，跨度可能超过一级。　{history.dates.at(-1)}</p>
       </Panel>
     </>
   );
@@ -384,6 +480,114 @@ export function CreditSources({ m }: { m: Market }) {
       <p>
         校验曲线代码、期限、日期与数值范围。所有信用曲线来自同一个公开副本，格式通过不代表已获得独立来源验证。
       </p>
+    </Panel>
+  );
+}
+
+function CurveCompare({
+  m,
+  selected,
+  base,
+  years,
+}: {
+  m: Market;
+  selected: string;
+  base: string;
+  years: number;
+}) {
+  const [extra, setExtra] = useState<string[]>([]);
+  const [mode, select] = useState("收益率对比");
+  const source = m.credit!;
+  const options: Record<string, { g: string; i: number }> = {};
+  for (const g of [...grades, "国债", "国开债"])
+    if (Object.keys(source.series[g] ?? {}).length)
+      source.tenors.forEach((t, i) => {
+        options[g + " · " + t + " 年"] = { g, i };
+      });
+  const names = [
+    selected,
+    ...extra.filter((k) => k !== selected && options[k]),
+  ];
+  const active = mode === "双曲线利差" ? names.slice(0, 2) : names;
+  const values = active.map((k) => {
+    const { g, i } = options[k];
+    return Object.fromEntries(
+      Object.entries(source.series[g]).map(([d, v]) => [d, v[i]]),
+    );
+  });
+  const days = Object.keys(values[0])
+    .filter((d) => values.every((r) => Number.isFinite(r[d])))
+    .sort();
+  const relative = mode === "双曲线利差";
+  const diff =
+    relative && values.length > 1
+      ? sameDayDifference(values[0], values[1])
+      : {};
+  const lines = relative
+    ? [{ name: active.join(" − "), data: days.map((d) => diff[d]) }]
+    : active.map((name, i) => ({ name, data: days.map((d) => values[i][d]) }));
+  return (
+    <Panel
+      title="多曲线对比"
+      actions={
+        <Tabs
+          options={["收益率对比", "双曲线利差"]}
+          value={mode}
+          onChange={select}
+        />
+      }
+    >
+      <div className="tools">
+        <b>{selected}</b>
+        {names.slice(1).map((k) => (
+          <button
+            key={k}
+            onClick={() => setExtra(names.slice(1).filter((v) => v !== k))}
+          >
+            {k} ×
+          </button>
+        ))}
+        <select
+          aria-label="添加对比曲线"
+          value=""
+          disabled={names.length >= 4}
+          onChange={(e) => setExtra([...names.slice(1), e.target.value])}
+        >
+          <option disabled value="">
+            ＋ 添加对比曲线
+          </option>
+          {Object.keys(options)
+            .filter((k) => !names.includes(k))
+            .map((k) => (
+              <option key={k} value={k}>
+                {k}
+              </option>
+            ))}
+        </select>
+        <button
+          onClick={() =>
+            setExtra([base + selected.slice(selected.indexOf(" · "))])
+          }
+        >
+          同期限基准
+        </button>
+      </div>
+      {names.length === 1 ? (
+        <p>添加不同评级或期限，最多同时显示 4 条曲线。主曲线跟随矩阵选择。</p>
+      ) : (
+        <RateTrend
+          days={days}
+          lines={lines}
+          unit={relative ? "bp" : "%"}
+          precision={relative ? 2 : 4}
+          title={relative ? active.join(" − ") : "到期收益率"}
+          note={
+            relative
+              ? "首条减第二条，单位为基点。"
+              : "按所选曲线共有的观测日计算。点击图例隐藏或显示曲线。"
+          }
+        />
+      )}
     </Panel>
   );
 }

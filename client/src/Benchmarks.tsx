@@ -118,8 +118,14 @@ export function BenchmarkTable({
   );
 }
 
-export function Benchmarks({ m }: { m: Market }) {
-  const [ccy, choose] = useState<Currency>("EUR");
+export function Benchmarks({
+  m,
+  initial = "EUR",
+}: {
+  m: Market;
+  initial?: Currency;
+}) {
+  const [ccy, choose] = useState<Currency>(initial);
   const [period, setPeriod] = useState("1 年");
   const data = m.benchmarks;
   const available = codes.filter((c) => data?.reports[c]?.count);

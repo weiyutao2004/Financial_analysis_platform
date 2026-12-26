@@ -4,12 +4,14 @@ from datetime import date
 
 from . import benchmarks, onshore, research
 
-GROUPS = ("market", "onshore", "benchmarks", "credit", "research")
+GROUPS = ("market", "onshore", "benchmarks", "credit", "research", "rates")
 
 
 def limit(group, key):
     if group == "research" and key in research.ARCHIVE_HASH:
         return None
+    if group == "rates":
+        return 35 if key.startswith("LPR") else 6
     if group == "market" and key == "monthly":
         return 70
     if group == "onshore" and key in onshore.KEYS:
@@ -41,6 +43,8 @@ def audit(data, today):
                 status = "缓存"
             elif budget is None:
                 status = "历史档案"
+            elif report.get("conflicts"):
+                status = "待核对"
             elif age > budget:
                 status = "已过期"
             if status not in ("已校验", "格式通过", "历史档案"):

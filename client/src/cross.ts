@@ -45,12 +45,13 @@ export function fxReport(m: Market, pair: Pair) {
 }
 
 export const grades = ["AAA", "AA+", "AA", "AA−", "A+", "A"];
-export function creditHistory(m: Market, benchmark: string) {
+export function creditHistory(m: Market, benchmark: string, only?: string) {
   const data = m.credit?.series ?? {};
   const present = grades.filter((g) => Object.keys(data[g] ?? {}).length);
+  const required = only ? [only] : present;
   const dates = present.length
     ? Object.keys(data[benchmark] ?? {})
-        .filter((d) => present.every((g) => data[g][d]))
+        .filter((d) => required.every((g) => data[g]?.[d]))
         .sort()
     : [];
   return { dates, present, data };
@@ -65,7 +66,7 @@ export function creditCell(
 ) {
   const { dates, data } = history;
   const end = dates.at(-1);
-  if (!end || !data[grade]?.[end]) return;
+  if (!end || !Number.isFinite(data[grade]?.[end]?.[termIndex])) return;
   const rate = data[grade][end][termIndex],
     ref = data[benchmark][end][termIndex];
   // Convert to hundredths of one basis point before comparing equal spreads.
@@ -76,14 +77,13 @@ export function creditCell(
       ) / 100,
   );
   const spread = points.at(-1)!;
-  const begin = new Date(end);
-  begin.setUTCFullYear(begin.getUTCFullYear() - years);
-  const cutoff = begin.toISOString().slice(0, 10);
+  const cutoff = offsetMonths(end, years * 12);
   const sample = points.slice(dates.findIndex((d) => d > cutoff));
   const rank = (sample.filter((x) => x <= spread).length * 100) / sample.length;
   const move = (n: number) =>
     points.length > n ? spread - points.at(-n - 1)! : undefined;
   return {
+    dates,
     grade,
     rate,
     ref,
@@ -94,4 +94,112 @@ export function creditCell(
     n: sample.length,
     short: dates[0] > cutoff,
   };
+}
+
+export const creditMetrics = [
+  "信用利差",
+  "到期收益率",
+  "1 期变化",
+  "5 期变化",
+  "21 期变化",
+  "历史分位",
+];
+export function offsetMonths(end: string, months: number) {
+  const d = new Date(end),
+    day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() - months);
+  const last = new Date(
+    Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0),
+  ).getUTCDate();
+  d.setUTCDate(Math.min(day, last));
+  return d.toISOString().slice(0, 10);
+}
+export function changeSeries(values: number[], lag: number) {
+  return values.map((v, i) =>
+    i < lag ? null : Math.round((v - values[i - lag]) * 1e6) / 1e6,
+  );
+}
+// Each observation is ranked only against the trailing calendar window ending that day.
+// Upper bound includes ties. Keep an ordered sample so long histories stay interactive.
+export function rollingWindow(
+  days: string[],
+  values: number[],
+  years: number,
+  stat: (sorted: readonly number[], n: number) => number,
+) {
+  const sorted: number[] = [];
+  let start = 0;
+  const upper = (x: number) => {
+    let lo = 0,
+      hi = sorted.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (sorted[mid] <= x) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  return values.map((v, i) => {
+    const cutoff = offsetMonths(days[i], years * 12);
+    while (days[start] <= cutoff) {
+      sorted.splice(upper(values[start++]) - 1, 1);
+    }
+    const n = upper(v) + 1;
+    sorted.splice(n - 1, 0, v);
+    return stat(sorted, n);
+  });
+}
+export function rollingRank(days: string[], values: number[], years: number) {
+  return rollingWindow(days, values, years, (s, n) => (n * 100) / s.length);
+}
+export function sameDayDifference(
+  a: Record<string, number>,
+  b: Record<string, number>,
+  scale = 100,
+) {
+  return Object.fromEntries(
+    Object.keys(a)
+      .filter((d) => Number.isFinite(a[d]) && Number.isFinite(b[d]))
+      .sort()
+      .map((d) => [d, Math.round((a[d] - b[d]) * scale * 1e6) / 1e6]),
+  );
+}
+export function creditValues(
+  cell: NonNullable<ReturnType<typeof creditCell>>,
+  rates: number[],
+  metric: string,
+  years: number,
+) {
+  if (metric === "历史分位") return rollingRank(cell.dates, cell.points, years);
+  if (metric === "到期收益率") return rates;
+  if (metric === "信用利差") return cell.points;
+  return changeSeries(cell.points, parseInt(metric));
+}
+export function statistics(data: number[]) {
+  const s = [...data].sort((a, b) => a - b),
+    n = s.length;
+  if (!n) return;
+  const mean = s.reduce((a, b) => a + b, 0) / n;
+  const sd = Math.sqrt(s.reduce((a, b) => a + (b - mean) ** 2, 0) / n);
+  return {
+    low: s[0],
+    high: s[n - 1],
+    median: (s[Math.floor((n - 1) / 2)] + s[Math.floor(n / 2)]) / 2,
+    mean,
+    sd,
+  };
+}
+
+// Add explicit null slots on dates when a peer index was published. Changes and
+// rolling windows are still calculated on the index's actual observations.
+export function observationAxis(primary: string[], peers: string[][]) {
+  const last = primary.at(-1);
+  if (!last) return [];
+  return Array.from(
+    new Set([
+      ...primary,
+      ...peers.flat().filter((d) => d >= primary[0] && d <= last),
+    ]),
+  ).sort();
 }

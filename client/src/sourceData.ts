@@ -1,6 +1,7 @@
 import type { Market } from "./common";
 
-export type Scope = "market" | "onshore" | "research" | "credit" | "benchmarks";
+export type Scope =
+  "market" | "onshore" | "research" | "credit" | "benchmarks" | "rates";
 export type Observation = [string, ...(string | number | undefined)[]];
 export type SourceData = { columns: string[]; rows: Observation[] };
 
@@ -14,6 +15,18 @@ function table(columns: string[], rows: Observation[]): SourceData {
 
 // Only use the selected snapshot. Never substitute another vendor's rows on an outage.
 export function sourceData(m: Market, scope: Scope, key: string): SourceData {
+  if (scope === "rates") {
+    const r = m.rates?.reports[key];
+    return table(
+      [r?.name + " (" + r?.unit + ")", "代码", "来源"],
+      Object.entries(m.rates?.series[key] ?? {}).map(([d, v]) => [
+        d,
+        v,
+        key,
+        r?.source,
+      ]),
+    );
+  }
   if (scope === "benchmarks") {
     const data = m.benchmarks;
     const sg = key === "SGD";
@@ -180,6 +193,7 @@ export function sourceCatalog(m: Market) {
   const groups = [
     ["债券与汇率", m.reports, "market"],
     ["信用债", m.credit?.reports ?? {}, "credit"],
+    ["中美利率", m.rates?.reports ?? {}, "rates"],
     ["即期换汇", m.onshore?.reports ?? {}, "onshore"],
     ["基准利率", m.benchmarks?.reports ?? {}, "benchmarks"],
     ["基金与期货", m.research?.reports ?? {}, "research"],

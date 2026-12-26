@@ -75,7 +75,12 @@ def market(snapshot_id=None):
     with engine.connect() as conn:
         row = conn.execute(query).first()
         if row:
-            return dict(row.payload, id=row.id)
+            data = dict(row.payload, id=row.id)
+            if data.get("rates"):
+                from . import rate_data
+
+                data["rates"] = rate_data.visible(data["rates"])
+            return data
 
 
 def versions():

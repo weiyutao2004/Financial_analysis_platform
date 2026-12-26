@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import Field, SecretStr, ValidationError
 
-from . import paper, spot
+from . import paper, rate_data, spot
 from .analytics import Input
 
 PROVIDERS = {
@@ -211,6 +211,7 @@ def research_data(m, q):
                         )
                     ],
                 }
+        data.update(rate_data.advisor_data(m))
         return data
     prices = paper.quotes(m, q.model_dump())
     if not prices:

@@ -322,11 +322,13 @@ export function PriceChart({
 export function Candles({
   m,
   initial = "",
+  us,
   offshore = false,
   mode = "blend",
 }: {
   m: Market;
   initial?: string;
+  us?: boolean;
   offshore?: boolean;
   mode?: FxMode;
 }) {
@@ -399,7 +401,13 @@ export function Candles({
     <>
       <div className="toolbar">
         <Tabs
-          options={offshore ? ["离岸即期", "期货"] : Object.values(names)}
+          options={
+            offshore
+              ? ["离岸即期", "期货"]
+              : Object.values(names).filter(
+                  (k) => us == null || (k === "美国国债") === us,
+                )
+          }
           value={asset}
           onChange={(v) => {
             setAsset(v);

@@ -11,6 +11,8 @@ const definitions = [
       ["rates", "市场概览", "利率概览"],
       ["curves", "收益率曲线"],
       ["credit", "信用债"],
+      ["money", "货币市场"],
+      ["relative", "中美对比"],
       ["bars", "行情 K 线", "利率 K 线"],
       ["etf", "债券 ETF"],
       ["funds", "货币基金"],

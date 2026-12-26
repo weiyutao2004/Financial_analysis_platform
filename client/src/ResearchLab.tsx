@@ -166,7 +166,11 @@ export function ResearchDocs() {
           rows={[
             ["datasets", "—", "品种、版本和快照"],
             ["bars", "code, version, start?, end?", "日线和事件"],
-            ["curves", "snapshot, start?, end?", "收益率 %、利差、汇率"],
+            [
+              "curves",
+              "snapshot, start?, end?",
+              "收益率 %、利差、汇率、中美利率与信用债",
+            ],
             [
               "snapshot",
               "symbol, benchmark, version, benchmark_version, snapshot?, ident?",
@@ -187,7 +191,7 @@ export function ResearchDocs() {
         />
         <pre style={{ overflow: "auto" }}>
           {sample ||
-            "from hengchuan import ResearchClient\nlab = ResearchClient.from_env()  # HENGCHUAN_URL, HENGCHUAN_TOKEN\ndata = lab.datasets()\nv = data['quotes']['511090']['version']\nprint(lab.bars('511090', v)['rows'][-1])"}
+            "from hengchuan import ResearchClient\nlab = ResearchClient.from_env()  # HENGCHUAN_URL, HENGCHUAN_TOKEN\ndata = lab.datasets()\nv = data['quotes']['511090']['version']\nprint(lab.bars('511090', v)['rows'][-1])\nif data['snapshots']:\n    rates = lab.curves(data['snapshots'][0]['id'])['rates']\n    print(rates['catalog'])\n    print(rates['series'].get('US_CN_10Y_BP', {}))"}
         </pre>
       </Panel>
     </div>

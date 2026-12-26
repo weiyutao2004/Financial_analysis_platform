@@ -163,10 +163,15 @@ export function Uploads({
 }
 
 export function Funds(
-  props: DeskProps & { startSpot: (code: string) => void },
+  props: DeskProps & { currency?: string; startSpot: (code: string) => void },
 ) {
   const { m, session, choose, fund, go } = props;
-  const products = fundCatalog(m, session);
+  const all = fundCatalog(m, session);
+  const [global, showAll] = useState(false);
+  const filtered = Object.fromEntries(
+    Object.entries(all).filter(([, p]) => p.currency === props.currency),
+  );
+  const products = global || !Object.keys(filtered).length ? all : filtered;
   const [period, setPeriod] = useState("");
   const [display, setDisplay] = useState("");
   const code = products[fund]
@@ -205,11 +210,24 @@ export function Funds(
   const unit = metric === "万份收益" ? f?.currency : "%";
   const { labels, points, valid } = fundChart(history, metric);
   const missing = Object.entries(m.research?.reports ?? {}).filter(
-    ([k, v]) => k !== "sgx" && k !== "spot" && !v.count && !products[k],
+    ([k, v]) => k !== "sgx" && k !== "spot" && !v.count && !all[k],
   );
   return (
     <>
-      <Panel title="货币基金池" actions={<Uploads {...props} type="income" />}>
+      <Panel
+        title="货币基金池"
+        actions={
+          <>
+            <button onClick={() => showAll(!global)}>
+              {global ? "返回本市场" : "全部币种"}
+            </button>
+            <Uploads {...props} type="income" />
+          </>
+        }
+      >
+        {!global && !Object.keys(filtered).length && (
+          <p>当前币种无货基数据，显示全部币种。</p>
+        )}
         <div className="scroll">
           <table>
             <thead>

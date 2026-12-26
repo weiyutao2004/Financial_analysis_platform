@@ -1,7 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
-from . import benchmarks, credit, local_funds, onshore, quality, store
+from . import benchmarks, credit, local_funds, onshore, quality, rate_data, store
 from .market import refresh
 from .research import refresh_research
 
@@ -14,6 +14,7 @@ def publish(data, old):
     if old and not any(
         r.get("count") and not r.get("error") and r.get("state") != "历史档案"
         for group in quality.GROUPS
+        if group != "rates"
         for r in (data if group == "market" else data.get(group, {}))
         .get("reports", {})
         .values()
@@ -26,7 +27,10 @@ def sync():
     old = store.market() or {}
     data = refresh(old)
     today = datetime.fromisoformat(data["asof"]).date()
-    with ThreadPoolExecutor(2) as pool:
+    with ThreadPoolExecutor(3) as pool:
+        extra = pool.submit(
+            rate_data.refresh, old.get("rates"), today, store.root / "data" / "rates"
+        )
         rates = pool.submit(benchmarks.refresh, old.get("benchmarks"), today)
         curves = pool.submit(credit.refresh, old.get("credit"), today)
         data["research"] = refresh_research(old.get("research"), today)
@@ -34,6 +38,7 @@ def sync():
         data["onshore"] = onshore.refresh(
             old.get("onshore"), data["research"]["funds"], today
         )
+        data["rates"] = extra.result()
         data["credit"] = curves.result()
         data["benchmarks"] = rates.result()
     data["checks"].extend(credit.benchmarks(data))
@@ -53,6 +58,8 @@ if __name__ == "__main__":
         print(k, r["state"], r["first"], r["last"], r["count"], r["error"])
     for k, r in market["benchmarks"]["reports"].items():
         print(k, r["name"], r["state"], r["first"], r["last"], r["count"], r["error"])
+    for k, r in market["rates"]["reports"].items():
+        print(k, r["source"], r["state"], r["last"], r["count"], r["gaps"], r["error"])
     print("外汇历史", len(market["history"]), market["checks"])
     if not all(
         market["reports"][k]["state"] == "已校验"

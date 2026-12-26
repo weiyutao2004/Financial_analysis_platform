@@ -1,0 +1,173 @@
+.hc-spark {
+  display: block;
+  width: min(75px, 90%);
+  height: 22px;
+  color: #058675;
+  margin: 1px auto;
+}
+.credit-matrix button {
+  flex-wrap: wrap;
+  padding: 6px 4px;
+  gap: 4px;
+}
+.credit-matrix .hc-spark {
+  width: 41%;
+  margin: 0 0 0 5px;
+}
+.rate-stamp {
+  display: block;
+  font-weight: 400;
+  font-size: 10px;
+}
+.rate-trend {
+  min-width: 0;
+}
+.rate-trend .tabs,
+.hc-dialog .tabs,
+.credit-grid .tabs {
+  flex-wrap: wrap;
+}
+.rate-summary,
+.rate-range {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+  color: #536c84;
+  margin: 12px 0;
+}
+.rate-summary strong {
+  color: #112e48;
+  font-size: 24px;
+}
+.rate-summary small {
+  font-size: 13px;
+}
+.rate-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: 6px;
+  margin-top: 14px;
+}
+.rate-stats div {
+  padding: 11px;
+  background: #f3f7fa;
+  border-radius: 7px;
+  color: #516b87;
+  font-size: 12px;
+}
+.rate-stats b {
+  display: block;
+  color: #15344e;
+  font-size: 16px;
+  margin-top: 4px;
+}
+.rate-range input {
+  width: 142px;
+}
+.hc-dialog:has(.rate-trend) {
+  width: min(1060px, 96vw);
+}
+.hc-dialog .rate-trend .panel-top {
+  flex-wrap: wrap;
+}
+.rate-trend .tools,
+.hc-dialog .toolbar {
+  flex-wrap: wrap;
+}
+.rate-trend .tools {
+  max-width: 100%;
+}
+@media (max-width: 720px) {
+  .credit-matrix .hc-spark {
+    width: 86%;
+    height: 15px;
+    margin: auto;
+  }
+  .hc-dialog:has(.rate-trend) {
+    padding: 9px;
+  }
+  .rate-trend .panel-top {
+    flex-wrap: wrap;
+  }
+  .credit-matrix button {
+    font-size: 12px;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .rate-summary {
+    gap: 6px 10px;
+  }
+}
+.rate-trend .legend button {
+  background: none;
+  border: 0;
+  font-size: 12px;
+  padding: 3px;
+  min-height: 20px;
+}
+.rate-trend .legend button[aria-pressed="false"] {
+  text-decoration: line-through;
+  opacity: 0.5;
+}
+.rate-trend .legend button i {
+  width: 10px;
+  height: 8px;
+  display: inline-block;
+  border-radius: 2px;
+  margin-right: 6px;
+}
+.rate-trend input[type="checkbox"] {
+  vertical-align: middle;
+}
+.region-nav {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  flex-wrap: wrap;
+  margin-bottom: 13px;
+}
+.region-nav .tabs {
+  background: #e3ebf2;
+}
+.rate-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 8px;
+}
+.rate-tiles button {
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  align-items: flex-start;
+  line-height: 1.6;
+  gap: 3px;
+  background: #f6fafc;
+  border: 1px solid #deeaef;
+  text-align: left;
+  padding: 9px 12px;
+  min-width: 0;
+}
+.rate-tiles button:hover,
+.rate-tiles button[aria-pressed="true"] {
+  border-color: var(--teal);
+  background: #ebf8f6;
+}
+.rate-tiles button b {
+  font-size: 16px;
+  color: #142f47;
+}
+.rate-tiles small {
+  font-size: 12px;
+  color: #567088;
+}
+.rate-tiles .hc-spark {
+  margin: 2px 0;
+  width: 100%;
+}
+.rate-tiles button:disabled {
+  opacity: 0.6;
+}
+.rate-trend .panel-top {
+  flex-wrap: wrap;
+}

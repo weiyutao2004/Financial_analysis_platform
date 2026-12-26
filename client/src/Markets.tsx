@@ -36,11 +36,16 @@ const periods = ["1个月", "3个月", "1年", "3年"] as const;
 const spreads = ["国债 10Y−1Y", "国开−国债 10Y", "美债−中债 10Y"] as const;
 type Props = { m: Market; go: (key: string) => void };
 
-export function Overview({ m, go }: Props) {
-  const [view, setView] = useState("中债对比");
+export function Overview({
+  m,
+  go,
+  us,
+  change,
+}: Props & { us: boolean; change: (v: "中国" | "美国") => void }) {
+  const [view, setView] = useState(us ? "美国国债" : "中债对比");
   const [interval, setInterval] = useState("1期");
   const [term, setTerm] = useState<string>("1年");
-  const [spread, setSpread] = useState<string>(spreads[0]);
+  const [spread, setSpread] = useState<string>(us ? spreads[2] : spreads[0]);
   const key = view === "美国国债" ? "us" : "cn";
   const dates = days(m, key).filter(
     (day) => view !== "中债对比" || m.series.cdb?.[day],
@@ -110,7 +115,10 @@ export function Overview({ m, go }: Props) {
             <button
               className="card"
               key={k}
-              onClick={() => go(fx ? "离岸行情" : "收益率曲线")}
+              onClick={() => {
+                if (!fx) change(k === "us" ? "美国" : "中国");
+                go(fx ? "离岸行情" : "收益率曲线");
+              }}
             >
               <div className="card-top">
                 {title}
@@ -161,7 +169,7 @@ export function Overview({ m, go }: Props) {
           title="收益率曲线"
           actions={
             <Tabs
-              options={["中债对比", "中国国债", "美国国债"]}
+              options={us ? ["美国国债"] : ["中债对比", "中国国债"]}
               value={view}
               onChange={setView}
             />
@@ -294,12 +302,14 @@ export function Overview({ m, go }: Props) {
 
 export function Curves({
   m,
+  us,
   showChart,
 }: {
   m: Market;
+  us: boolean;
   showChart: (asset: string) => void;
 }) {
-  const [key, setKey] = useState<keyof typeof names>("cn");
+  const [key, setKey] = useState<keyof typeof names>(us ? "us" : "cn");
   const dates = days(m, key).reverse();
   const [date, setDate] = useState("");
   const [base, setBase] = useState("");
@@ -339,15 +349,17 @@ export function Curves({
     <>
       <div className="toolbar">
         <div className="tabs">
-          {Object.entries(names).map(([k, v]) => (
-            <button
-              key={k}
-              className={k === key ? "selected" : ""}
-              onClick={() => select(k as keyof typeof names)}
-            >
-              {v}
-            </button>
-          ))}
+          {Object.entries(names)
+            .filter(([k]) => (k === "us") === us)
+            .map(([k, v]) => (
+              <button
+                key={k}
+                className={k === key ? "selected" : ""}
+                onClick={() => select(k as keyof typeof names)}
+              >
+                {v}
+              </button>
+            ))}
         </div>
         <button onClick={() => showChart(names[key])}>查看历史 K 线</button>
         {key === "zero" && (
@@ -457,6 +469,7 @@ export function Sources({ m }: { m: Market }) {
     ["market", "债券与汇率", m.reports],
     ["onshore", "即期换汇", m.onshore?.reports],
     ["credit", "信用债", m.credit?.reports],
+    ["rates", "中美利率", m.rates?.reports],
     ["benchmarks", "基准利率", m.benchmarks?.reports],
     ["research", "基金与期货", m.research?.reports],
   ] as const;
@@ -581,6 +594,18 @@ export function Sources({ m }: { m: Market }) {
                     >
                       {tr(check?.status ?? r.state)}
                     </span>
+                    {scope === "rates" && "source" in r && (
+                      <small className="source-reason">
+                        {r.source} {r.fallback && "· " + r.fallback}{" "}
+                        {r.gaps > 0 && " · " + r.gaps + " 期待核对"}
+                        {!!r.checked && (
+                          <>
+                            {" "}
+                            · 同日核对 {r.checked} 次，差异 {r.conflicts} 次
+                          </>
+                        )}
+                      </small>
+                    )}
                     {r.error && (
                       <small className="source-reason">{tr(r.error)}</small>
                     )}

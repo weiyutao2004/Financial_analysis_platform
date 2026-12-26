@@ -66,7 +66,25 @@ export type BenchmarkReport = Omit<Feed, "age"> & {
   first?: string;
   kind: "policy" | "sora";
 };
+export type RateReport = Omit<Feed, "age" | "last"> & {
+  first: string | null;
+  last: string | null;
+  group: string;
+  label: string;
+  unit: string;
+  source: string;
+  gaps: number;
+  checked?: number;
+  conflicts?: number;
+  latestGap?: string;
+  fallback?: string;
+};
 export type Market = {
+  rates?: {
+    ice: boolean;
+    series: Record<string, Record<string, number>>;
+    reports: Record<string, RateReport>;
+  };
   quality?: {
     asof: string;
     rows: Record<
@@ -347,6 +365,7 @@ export function Chart({
   unit = "",
   curve = false,
   decimals = 2,
+  toggle = false,
 }: {
   labels: string[];
   lines: Trace[];
@@ -355,7 +374,9 @@ export function Chart({
   unit?: string;
   curve?: boolean;
   decimals?: number;
+  toggle?: boolean;
 }) {
+  const [hidden, hide] = useState<string[]>([]);
   const el = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const node = el.current!;
@@ -428,22 +449,25 @@ export function Chart({
         return {
           name: tr(line.name),
           type: line.bar ? "bar" : "line",
-          data: line.now
-            ? line.data.map((v, j) =>
-                j === line.data.length - 1
-                  ? {
-                      value: v,
-                      symbolSize: 9,
-                      symbol: "circle",
-                      itemStyle: {
-                        color: "#048c7b",
-                        borderWidth: 1,
-                        borderColor: "#fff",
-                      },
-                    }
-                  : v,
-              )
-            : line.data,
+          data:
+            toggle && lines.length > 1 && hidden.includes(line.name)
+              ? []
+              : line.now
+                ? line.data.map((v, j) =>
+                    j === line.data.length - 1
+                      ? {
+                          value: v,
+                          symbolSize: 9,
+                          symbol: "circle",
+                          itemStyle: {
+                            color: "#048c7b",
+                            borderWidth: 1,
+                            borderColor: "#fff",
+                          },
+                        }
+                      : v,
+                  )
+                : line.data,
           barMaxWidth: 30,
           step: line.step ? "end" : false,
           smooth: tiny ? 0.3 : curve ? 0.22 : false,
@@ -490,17 +514,49 @@ export function Chart({
       });
     }
     chart.setOption(option, true);
-  }, [JSON.stringify([labels, lines, tiny, unit, decimals, curve])]);
+  }, [
+    JSON.stringify([
+      labels,
+      lines,
+      tiny,
+      unit,
+      decimals,
+      curve,
+      hidden,
+      toggle,
+    ]),
+  ]);
   return (
     <div style={{ minWidth: 0 }}>
       {!tiny && (
         <div className="legend">
-          {lines.map((l, i) => (
-            <span key={l.name}>
-              <i style={{ background: l.color || colors[i] }} />
-              {l.name}
-            </span>
-          ))}
+          {lines.map((l, i) =>
+            toggle && lines.length > 1 ? (
+              <button
+                key={l.name}
+                aria-pressed={!hidden.includes(l.name)}
+                onClick={() =>
+                  hide((prev) =>
+                    prev.includes(l.name)
+                      ? prev.filter((k) => k !== l.name)
+                      : lines.every(
+                            (q) => q.name === l.name || prev.includes(q.name),
+                          )
+                        ? []
+                        : [...prev, l.name],
+                  )
+                }
+              >
+                <i style={{ background: l.color || colors[i] }} />
+                {tr(l.name)}
+              </button>
+            ) : (
+              <span key={l.name}>
+                <i style={{ background: l.color || colors[i] }} />
+                {l.name}
+              </span>
+            ),
+          )}
           <small>{unit}</small>
         </div>
       )}

@@ -20,7 +20,7 @@ from sqlalchemy import (
 
 from hengchuan_core.snapshot import thaw
 
-from . import accounts, etf, research_packets, store
+from . import accounts, etf, rate_data, research_packets, store
 from . import etf_features as ft
 from .analytics import Input
 from .etf_features import Dataset
@@ -244,7 +244,11 @@ def archived(code: str, start: date | None = None, end: date | None = None):
     return period(json.loads(zlib.decompress(raw)), start, end)
 
 
-@router.get("/curves", summary="快照内收益率、利差、美元兑离岸人民币汇率")
+@router.get(
+    "/curves",
+    summary="快照内收益率、利差、汇率、中美利率与信用债",
+    description="保留 rows。rates.catalog 为按代码列出的名称和单位，rates.series 为各代码按观测日索引的数值，区间含首尾。利差以 bp 表示。观测日期不代表可交易时点。",
+)
 def curves(
     snapshot: int = Query(ge=1, le=2147483647),
     start: date | None = None,
@@ -253,7 +257,10 @@ def curves(
     m = store.market(snapshot)
     if not m:
         raise HTTPException(404, "快照不存在")
-    return {"asof": m["asof"], "rows": period(ft.rates(m), start, end)}
+    rows = period(ft.rates(m), start, end)
+    rates = rate_data.research_panel(m)
+    rates["series"] = {k: period(v, start, end) for k, v in rates["series"].items()}
+    return {"asof": m["asof"], "snapshot": snapshot, "rows": rows, "rates": rates}
 
 
 @router.get("/openapi.json", include_in_schema=False)
